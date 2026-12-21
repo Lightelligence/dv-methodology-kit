@@ -29,7 +29,7 @@ dv_skills_config/
 │       ├── session_env_check.py        # SessionStart hook
 │       └── pretool_guard.py            # PreToolUse guardrail hook
 ├── scripts/
-│   └── install.sh                      # Mount into any XinAnRiver checkout + optional agy-dv launcher
+│   └── install.sh                      # Mount into any XinAnRiver checkout
 └── tests/
     └── test_dv_skills_config.py        # Unit tests for log parser, SessionStart hook, and PreToolUse guard
 ```
@@ -37,10 +37,10 @@ dv_skills_config/
 ## Quick Mount (XinAnRiver)
 
 ```bash
-./scripts/install.sh --target /nfs/workspace/XinAnRiver/lwang/x3 --install-agy-dv
+./scripts/install.sh --target /nfs/workspace/XinAnRiver/lwang/x3
 ```
 
-Then start Antigravity from inside the checkout via `agy-dv` (or after `source env/digital_env.sh`).
+Then start `agy` from inside the checkout after `source env/digital_env.sh`.
 
 ## Single-Case Wrapper Examples (Option A)
 

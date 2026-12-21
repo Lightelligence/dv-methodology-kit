@@ -8,8 +8,6 @@
 #   3. Removes those 3 overlapping symlinks from <target>/.agents/skills/
 #   4. Optionally re-points <target>/.agents/skills/{xverif,x-npi,xsimdebug,xverif-admin,xwiki}
 #      to /nfs/dv/shared/dv_repos/xverif/skills/ so older vendored copies don't shadow newer ones
-#   5. Optionally installs a thin `agy-dv` wrapper into ~/.local/bin/agy-dv that sources
-#      env/digital_env.sh before launching `agy` (ensuring deterministic MCP env inheritance).
 set -Eeuo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -17,14 +15,13 @@ PLUGIN_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 XVERIF_SHARED_SKILLS="/nfs/dv/shared/dv_repos/xverif/skills"
 
 TARGET_REPO=""
-INSTALL_WRAPPER=0
 UNINSTALL=0
 SYNC_XVERIF_SKILLS=1
 
 usage() {
   cat <<'EOF'
 Usage:
-  install.sh --target <repo_dir> [--install-agy-dv] [--no-xverif-skill-dedup]
+  install.sh --target <repo_dir> [--no-xverif-skill-dedup]
   install.sh --target <repo_dir> --uninstall
 EOF
 }
@@ -32,7 +29,6 @@ EOF
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --target) TARGET_REPO="$2"; shift 2 ;;
-    --install-agy-dv) INSTALL_WRAPPER=1; shift ;;
     --no-xverif-skill-dedup) SYNC_XVERIF_SKILLS=0; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -107,23 +103,4 @@ if [[ -d "${TARGET_REPO}/.agents/skills" ]]; then
     done
     echo "[ok] Pointed .agents/skills/{xverif,x-npi,xsimdebug,xverif-admin,xwiki} to ${XVERIF_SHARED_SKILLS}"
   fi
-fi
-
-if [[ "${INSTALL_WRAPPER}" == "1" ]]; then
-  mkdir -p "${HOME}/.local/bin"
-  cat > "${HOME}/.local/bin/agy-dv" <<'EOF'
-#!/usr/bin/env bash
-# Launch Antigravity CLI with XinAnRiver EDA environment preloaded so stdio MCP
-# servers (xverif, soc-build-bazel, soc-lsp) inherit VCS/Verdi/XVERIF/LSF vars.
-set -Eeuo pipefail
-repo_root="$(git rev-parse --show-toplevel 2>/dev/null || true)"
-if [[ -n "${repo_root}" && -f "${repo_root}/env/digital_env.sh" ]]; then
-  export DIGITAL_ENV_SKIP_GIT_WRITES=1
-  # shellcheck disable=SC1091
-  source "${repo_root}/env/digital_env.sh" >/dev/null
-fi
-exec agy "$@"
-EOF
-  chmod +x "${HOME}/.local/bin/agy-dv"
-  echo "[ok] Installed launcher: ${HOME}/.local/bin/agy-dv"
 fi
