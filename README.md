@@ -9,7 +9,7 @@ Phase 1 closed-loop ASIC DV plugin for Antigravity CLI (`agy`) on RHEL + LSF, ar
 ```text
 dv_skills_config/
 ├── plugin.json                         # Native agy plugin manifest
-├── mcp_config.json                     # Deterministic xverif MCP launcher (LSF syn backend)
+├── mcp_config.json                     # Standalone xverif MCP launcher (disabled by default when kit provides xverif)
 ├── hooks.json                          # SessionStart env snapshot + PreToolUse guardrails
 ├── rules/
 │   └── AGENTS.md                       # DV guardrails (Facts vs Hypotheses, no silent sim, no checker weakening)

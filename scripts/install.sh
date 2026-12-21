@@ -57,9 +57,9 @@ rm -rf "${PLUGIN_LINK}"
 ln -s "${PLUGIN_ROOT}" "${PLUGIN_LINK}"
 echo "[ok] Mounted plugin: ${PLUGIN_LINK} -> ${PLUGIN_ROOT}"
 
-# Avoid duplicate xverif MCP registration if project already has .agents/plugins/kit/mcp_config.json with xverif
+# Remind about xverif MCP status relative to kit plugin
 if [[ -f "${TARGET_REPO}/.agents/plugins/kit/mcp_config.json" ]] && grep -q '"xverif"' "${TARGET_REPO}/.agents/plugins/kit/mcp_config.json"; then
-  echo "[info] Detected kit plugin also defines 'xverif' MCP (as kit_xverif); dv_skills_config exposes 'dv_skills_config_xverif' as a standalone RHEL fallback."
+  echo "[info] Detected kit plugin defines 'xverif' MCP (kit_xverif); dv_skills_config's xverif server stays disabled by default to avoid duplicate tool schemas."
 fi
 
 # Update .claude/settings.local.json (gitignored) to disable overlapping kit skills

@@ -10,7 +10,8 @@
       "env": {
         "XVERIF_MCP_BACKEND": "lsf",
         "XVERIF_LSF_SESSION_QUEUE": "syn"
-      }
+      },
+      "disabled": true
     }
   }
 }
