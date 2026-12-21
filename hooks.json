@@ -1,0 +1,25 @@
+{
+  "dv-session-env": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "python3 ./adapters/xinanriver/session_env_check.py",
+        "timeout": 8
+      }
+    ]
+  },
+  "dv-pretool-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command|edit_file|write_file|mcp_agy-fast_fast_apply_edits",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./adapters/xinanriver/pretool_guard.py",
+            "timeout": 8
+          }
+        ]
+      }
+    ]
+  }
+}

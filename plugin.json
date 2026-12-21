@@ -1,0 +1,6 @@
+{
+  "name": "dv_skills_config",
+  "displayName": "ASIC DV Flow (dv_skills_config)",
+  "version": "0.1.0",
+  "description": "Closed-loop ASIC DV debug (log + xverif FSDB) and UVM/SVA development plugin for Antigravity CLI on RHEL/LSF, with core/adapter separation."
+}

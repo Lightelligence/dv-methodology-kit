@@ -1,0 +1,30 @@
+{
+  "project": "xinanriver",
+  "platform": "rhel-lsf",
+  "env_script": "env/digital_env.sh",
+  "stools_manifest": "env/stools.yaml",
+  "default_bench": "sys_tb",
+  "simulator": "VCS",
+  "lsf": {
+    "queue": "syn",
+    "comp_slots": 8,
+    "comp_mem": "32G",
+    "sim_slots": 4,
+    "sim_mem": "16G",
+    "sim_timeout_hours": 4,
+    "uvm_max_quit_count": 20000
+  },
+  "xverif": {
+    "home_default": "/nfs/dv/shared/dv_repos/xverif",
+    "mcp_backend": "lsf",
+    "lsf_queue": "syn"
+  },
+  "regression_root_env": "SIMRESULTS",
+  "regression_root_default": "/nfs/regression",
+  "shared_vcomp_rule": "Never pass --dir-suffix or delete/recompile <bench>__VCS_VCOMP while simulations are queued or running.",
+  "overlapping_kit_skills": [
+    "rtl-dv-debugging",
+    "dv-engineering",
+    "dv-test"
+  ]
+}
