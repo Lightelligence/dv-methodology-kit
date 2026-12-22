@@ -74,6 +74,65 @@ class TestParseVcsLog(unittest.TestCase):
         self.assertEqual(res["stage"], "pass")
         self.assertIsNone(res["first_error"])
 
+    def test_xinanriver_custom_uvmf_error_and_sequence(self) -> None:
+        log = "\n".join([
+            "Command: simv +ntb_random_seed=99 +UVM_TESTNAME=sys_iod_test +UVMF_TOP_LEVEL_SEQUENCE=sys_env_pkg::sys_iod_eth_seq_c",
+            "%I-(       sys_iod_eth_seq.svh:  42)[top_level_sequence]{ 100.000} starting",
+            "%E-(     sys_env_eth_scb.sv: 612)[environment.scoreboard.eth_frame_scb]{ 5420.125} port 0 mismatch exp=0xaa got=0xbb",
+            "%F-(         global_env.svh: 210)[environment.global_env]{ 9000.000} PH_TIMEOUT watchdog expired",
+            "UVM_ERROR :    1",
+            "UVM_FATAL :    1",
+        ])
+        res = self._run_parser(log)
+        self.assertEqual(res["verdict"], "FAIL")
+        self.assertEqual(res["stage"], "runtime_uvm")
+        self.assertEqual(res["metadata"]["uvmf_sequence"], "sys_env_pkg::sys_iod_eth_seq_c")
+        self.assertEqual(res["first_error"]["kind"], "UVM_ERROR")
+        self.assertEqual(res["first_error"]["id"], "%E-")
+        self.assertEqual(res["first_error"]["source"], "sys_env_eth_scb.sv:612")
+        self.assertEqual(res["first_error"]["hierarchy"], "environment.scoreboard.eth_frame_scb")
+        self.assertEqual(res["first_error"]["time"], "5420.125")
+        self.assertEqual(res["cascade_summary"]["total_error_events"], 2)
+
+    def test_xinanriver_finish_and_sibling_pass_file(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            log_path = Path(td) / "stdout.log"
+            log_path.write_text(
+                "\n".join([
+                    "Command: simv +ntb_random_seed=1874766368 +UVM_TESTNAME=sys_iod_test +UVMF_TOP_LEVEL_SEQUENCE=sys_env_pkg::perf_seq",
+                    "--- UVM Report Summary ---",
+                    "UVM_INFO : 100",
+                    "UVM_WARNING : 0",
+                    "UVM_ERROR : 0",
+                    "UVM_FATAL : 0",
+                    "$finish at simulation time  892148.268ns",
+                    "           V C S   S i m u l a t i o n   R e p o r t ",
+                ]),
+                encoding="utf-8",
+            )
+            (Path(td) / "stdout.log.pass").write_text("sh-ic20\nNo Err found\n", encoding="utf-8")
+            (Path(td) / "rerun.sh").write_text(
+                "\n".join([
+                    'if (( rc != 0 )) && [[ "${SIMMER_KEEP_TERMINAL:-0}" == 1 && -t 0 ]]; then',
+                    '  read -r -p "Press Enter" || true',
+                    "fi",
+                    '"$SIMMER_BIN" -t //hw/dv/project_benches/sys/tb/tests:my_perf_test --seed 1874766368',
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            proc = subprocess.run(
+                [sys.executable, str(PARSE_SCRIPT), str(log_path)],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            res = json.loads(proc.stdout)
+            self.assertEqual(res["verdict"], "PASS")
+            self.assertEqual(res["stage"], "pass")
+            self.assertEqual(res["metadata"]["finish_time"], "892148.268ns")
+            self.assertEqual(res["metadata"]["sibling_status"], "pass")
+            self.assertEqual(res["metadata"]["rerun_selector"], "//hw/dv/project_benches/sys/tb/tests:my_perf_test")
+
 
 class TestPretoolGuard(unittest.TestCase):
     def _eval(self, tool_name: str, args: dict) -> dict:
