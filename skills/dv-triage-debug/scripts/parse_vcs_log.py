@@ -47,10 +47,10 @@ UVM_SIMPLE_RE = re.compile(
 # XinAnRiver / UVMF custom report server format:
 #   %E-(file.svh: 123)[hier.path]{ 823456.789} message
 #   %E-(+file.svh:_708)[top_level_sequence____]{_887001.304} message
-#   %F-(file.svh: 123)[hier.path]{ 823456.789} message
+#   %F-(+file.svh:*708)[top_level_sequence****]{*887001.304} message
 #   %E- VCS timeout wave flush failed: ...
 CUSTOM_UVM_STRUCTURED_RE = re.compile(
-    r"^%([EFW])-\([\s_]*([^:)]*?)[\s_]*:[\s_]*(\d+)[\s_]*\)\[([^\]]*)\]\{[\s_]*([^}]+?)[\s_]*\}\s*(.*)"
+    r"^%([EFW])-\([\s_*]*([^:)]*?)[\s_*]*:[\s_*]*(\d+)[\s_*]*\)\[([^\]]*)\]\{[\s_*]*([^}]+?)[\s_*]*\}\s*(.*)"
 )
 CUSTOM_UVM_SIMPLE_RE = re.compile(r"^%([EF])-\s*(.*)")
 
@@ -247,10 +247,10 @@ def parse_log(log_path: str, max_context: int = 3, max_signatures: int = 8) -> d
                 m_cust = CUSTOM_UVM_STRUCTURED_RE.match(line)
                 if m_cust:
                     sev_ch, src_file, src_line, hier, sim_time, msg = m_cust.groups()
-                    src_clean = src_file.strip(" _")
+                    src_clean = src_file.strip(" _*")
                     src = f"{src_clean}:{src_line}" if src_clean else None
-                    hier_clean = hier.strip(" _") or None
-                    time_clean = sim_time.strip(" _")
+                    hier_clean = hier.strip(" _*") or None
+                    time_clean = sim_time.strip(" _*")
                     if sev_ch == "W":
                         custom_warning_count += 1
                         if first_custom_warning is None:
