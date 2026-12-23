@@ -514,6 +514,55 @@ class TestPluginManifests(unittest.TestCase):
             ["${PLUGIN_ROOT}/adapters/xinanriver/xverif_mcp.sh"],
         )
 
+    def test_all_15_skills_and_migrated_scripts_present(self) -> None:
+        expected_skills = {
+            "dv-triage-debug",
+            "dv-regression-triage",
+            "dv-dev",
+            "dv-review",
+            "dv-spec-to-testplan",
+            "dv-coverage-closure",
+            "ral-csr-selfcheck",
+            "netlist-structural-check",
+            "reset-release-settle-check",
+            "sim-heartbeat-monitor",
+            "wave-inspector",
+            "eda-env",
+            "soc-build-bazel",
+            "soc-lsp",
+            "jira-ticket",
+        }
+        actual_skills = {p.parent.name for p in (REPO_ROOT / "skills").glob("*/SKILL.md")}
+        self.assertEqual(actual_skills, expected_skills)
+
+        # Run migrated sim-heartbeat-monitor selftest (uses temp dirs only, no LSF/bkill)
+        selftest = REPO_ROOT / "skills" / "sim-heartbeat-monitor" / "scripts" / "selftest.sh"
+        env = dict(__import__("os").environ, PYTHON=sys.executable)
+        proc = subprocess.run(["bash", str(selftest)], capture_output=True, text=True, env=env, check=False)
+        self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
+
+        # Smoke-test wave-inspector extract_tp_brief.py hides notes by default
+        extract_script = REPO_ROOT / "skills" / "wave-inspector" / "scripts" / "extract_tp_brief.py"
+        with tempfile.TemporaryDirectory() as td:
+            md = Path(td) / "tp.md"
+            md.write_text(
+                "## Linkup (1)\n"
+                "| 行号 | name | detail | Milestone | 随机度 | testcase反标 | status | wave_review | 波形实证链接 | 补充信息 |\n"
+                "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n"
+                "| 1 | tp_demo | check rdi handshake | M1 | directed | `demo_case_test` | pass | - | - | SECRET_SPOILER |\n",
+                encoding="utf-8",
+            )
+            out = subprocess.run(
+                [sys.executable, str(extract_script), "--source", str(md), "--case", "demo_case_test", "--json"],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            recs = json.loads(out.stdout)
+            self.assertEqual(len(recs), 1)
+            self.assertEqual(recs[0]["name"], "tp_demo")
+            self.assertNotIn("notes", recs[0])
+
 
 if __name__ == "__main__":
     unittest.main()
