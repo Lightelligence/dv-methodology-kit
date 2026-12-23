@@ -3,9 +3,9 @@
 #
 # What it does (idempotent, never modifies tracked files in target repo):
 #   1. Symlinks <target>/.agents/plugins/dv_skills_config -> <this repo>
-#   2. Updates <target>/.claude/settings.local.json with skillOverrides hiding
-#      overlapping kit skills (rtl-dv-debugging, dv-engineering, dv-test)
-#   3. Removes those 3 overlapping symlinks from <target>/.agents/skills/
+#   2. Reads overlapping_kit_skills from adapters/xinanriver/profile.json and hides
+#      them in <target>/.claude/settings.local.json (skillOverrides)
+#   3. Removes those overlapping symlinks from <target>/.agents/skills/
 #   4. Optionally re-points <target>/.agents/skills/{xverif,x-npi,xsimdebug,xverif-admin,xwiki}
 #      to /nfs/dv/shared/dv_repos/xverif/skills/ so older vendored copies don't shadow newer ones
 set -Eeuo pipefail
@@ -62,38 +62,44 @@ if [[ -f "${TARGET_REPO}/.agents/plugins/kit/mcp_config.json" ]] && grep -q '"xv
   echo "[info] Detected kit plugin defines 'xverif' MCP (kit_xverif); dv_skills_config's xverif server stays disabled by default to avoid duplicate tool schemas."
 fi
 
-# Update .claude/settings.local.json (gitignored) to disable overlapping kit skills
+# Update .claude/settings.local.json (gitignored) & .agents/skills/ using profile.json list
 mkdir -p "${TARGET_REPO}/.claude"
-python3 - "${TARGET_REPO}/.claude/settings.local.json" <<'PY'
-import json, sys
+python3 - "${PLUGIN_ROOT}/adapters/xinanriver/profile.json" "${TARGET_REPO}/.claude/settings.local.json" "${TARGET_REPO}/.agents/skills" <<'PY'
+import json, os, sys
 from pathlib import Path
 
-p = Path(sys.argv[1])
+profile_path, settings_path, skills_dir = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
+profile = json.loads(profile_path.read_text(encoding="utf-8"))
+overlaps = [str(s) for s in profile.get("overlapping_kit_skills") or []]
+
 data = {}
-if p.is_file():
+if settings_path.is_file():
     try:
-        data = json.loads(p.read_text(encoding="utf-8"))
+        data = json.loads(settings_path.read_text(encoding="utf-8"))
     except Exception:
         data = {}
 if not isinstance(data, dict):
     data = {}
 overrides = data.setdefault("skillOverrides", {})
 if isinstance(overrides, dict):
-    for name in ("rtl-dv-debugging", "dv-engineering", "dv-test"):
+    for name in overlaps:
         overrides[name] = "off"
-p.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-print(f"[ok] Updated {p} skillOverrides")
+settings_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+print(f"[ok] Updated {settings_path} skillOverrides ({len(overlaps)} skills)")
+
+if skills_dir.is_dir():
+    removed = []
+    for name in overlaps:
+        link = skills_dir / name
+        if link.is_symlink():
+            link.unlink()
+            removed.append(name)
+    if removed:
+        print(f"[ok] Removed overlapping skill links from .agents/skills/: {', '.join(removed)}")
 PY
 
-# Clean overlapping symlinks in .agents/skills/
+# Deduplicate xverif skills in .agents/skills/
 if [[ -d "${TARGET_REPO}/.agents/skills" ]]; then
-  for name in rtl-dv-debugging dv-engineering dv-test; do
-    if [[ -L "${TARGET_REPO}/.agents/skills/${name}" ]]; then
-      rm -f "${TARGET_REPO}/.agents/skills/${name}"
-      echo "[ok] Removed overlapping skill link: .agents/skills/${name}"
-    fi
-  done
-
   if [[ "${SYNC_XVERIF_SKILLS}" == "1" && -d "${XVERIF_SHARED_SKILLS}" ]]; then
     for name in xverif x-npi xsimdebug xverif-admin xwiki; do
       if [[ -d "${XVERIF_SHARED_SKILLS}/${name}" ]]; then

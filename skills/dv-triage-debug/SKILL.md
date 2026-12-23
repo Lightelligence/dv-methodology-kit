@@ -32,11 +32,17 @@ Before reading RTL/TB or opening waveforms, verify the artifact belongs to the e
 - Target/bench, test selector, seed, simulator (`VCS`), run ID, and log/FSDB paths
 - Check whether this is an environment/license issue (e.g., `No license key` from wrong LSF queue, missing `env/digital_env.sh`, stale/locked VCOMP) before blaming RTL or TB.
 
-## Step 3: Pinpoint Source Location
+## Step 3: Pinpoint Source Location & Known Context
 Inspect only the relevant slices around the failing checker, assertion, scoreboard, or sequence:
+- For non-trivial bugs, check persistent verification memory in `$XWIKI_DIR/index.md` (when `XWIKI_DIR` is set) before deep source diving — never read or mutate `$XWIKI_DIR/.git`.
 - Prefer `soc-lsp` (or `batch_search` / bounded `read_file`) to locate the failing `uvm_error`/`uvm_fatal`, SVA property, or RTL driver.
 - Formulate 1–3 explicit, falsifiable hypotheses before touching waveforms.
 - Identify the **3–8 signals** and **bounded time window** $[T_{\text{err}} - \Delta t, T_{\text{err}}]$ that distinguish those hypotheses.
+- Hand off narrow specialist symptoms rather than forcing them into generic debug:
+  - Passing run needing false-pass waveform audit → `wave-inspector`
+  - Gatesim/GLS reset polarity or settling failure → `netlist-structural-check` / `reset-release-settle-check`
+  - UVM RAL map alias warnings → `ral-csr-selfcheck`
+  - Live LSF simulation hang/stall check → `sim-heartbeat-monitor`
 
 ## Step 4: Targeted FSDB Backtrace via `xverif` (`xdebug`)
 When logs and source alone cannot prove root cause, read [waveform-playbook.md](./references/waveform-playbook.md) and trace backward to **First Divergence**:
@@ -45,12 +51,12 @@ When logs and source alone cannot prove root cause, read [waveform-playbook.md](
 - Never dump full-hierarchy signal lists or unconstrained time ranges. Always close sessions (or run `xverif_debug_session_doctor` / `xverif_debug_session_gc` on errors).
 
 ## Step 5: Root-Cause Classification & Evidence Check
-Read [root-cause-rubric.md](./references/root-cause-rubric.md) and classify the confirmed failure strictly as one of:
+Read [root-cause-rubric.md](./references/root-cause-rubric.md) and format the final report using [templates/bug_report.md](../../templates/bug_report.md). Classify the confirmed failure strictly as one of:
 - `RTL Bug` | `TB / Checker / Stimulus Bug` | `Spec Ambiguity / Mismatch` | `Env / Build / Infra Issue`
 
-Separate **Confirmed Facts** (with file:line, $T$, signal values, log line numbers) from **Hypotheses**. If evidence is incomplete, state explicitly what remains unconfirmed.
+Separate **Confirmed Facts** (with file:line, $T$, signal values, log line numbers) from **Hypotheses**. If evidence is incomplete, state explicitly what remains unconfirmed. For durable root causes, optionally emit a concise `xwiki writeback candidate` (write back only when authorized).
 
 ## Step 6: Minimal Fix Proposal & Explicit Check Gate
 - Propose the smallest fix addressing the proven root cause. Never silence failures by deleting/weakening assertions, scoreboards, or adding unjustified waivers.
-- Editing code does **not** authorize re-running simulation automatically. Present the exact single-case repro command (via `soc-build-bazel` `soc_sim` or controlled adapter `adapters/xinanriver/run_dv_single.sh sim ...` under `bsub -q syn`) and wait for explicit engineer confirmation unless already authorized in this session.
+- Editing code does **not** authorize re-running simulation automatically. Present the exact single-case repro command — preferring registered `soc-build-bazel.soc_sim` when `kit` is active (with `adapters/xinanriver/run_dv_single.sh sim ...` under `bsub -q syn` as standalone RHEL fallback) — and wait for explicit engineer confirmation unless already authorized in this session.
 - After an authorized rerun passes, record before/after evidence (commit/diff, exact command, seed, run ID, log path, first-error cleared).

@@ -12,6 +12,8 @@ import unittest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PARSE_SCRIPT = REPO_ROOT / "skills" / "dv-triage-debug" / "scripts" / "parse_vcs_log.py"
+CLUSTER_SCRIPT = REPO_ROOT / "skills" / "dv-regression-triage" / "scripts" / "cluster_regression.py"
+CLASSIFY_SCRIPT = REPO_ROOT / "skills" / "dv-review" / "scripts" / "classify_diff.py"
 PRETOOL_SCRIPT = REPO_ROOT / "adapters" / "xinanriver" / "pretool_guard.py"
 SESSION_SCRIPT = REPO_ROOT / "adapters" / "xinanriver" / "session_env_check.py"
 
@@ -206,6 +208,150 @@ class TestSessionStartHook(unittest.TestCase):
         data = json.loads(proc.stdout)
         self.assertIn("injectSteps", data)
         self.assertTrue(data["injectSteps"][0]["systemMessage"]["systemMessage"].startswith("[dv_skills_config env snapshot]"))
+
+
+class TestClusterRegression(unittest.TestCase):
+    def test_clusters_by_normalized_signature_and_picks_lightest_rep(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            # Passing run
+            pass_dir = root / "sys_tb__vcs__smoke_test__1"
+            pass_dir.mkdir()
+            (pass_dir / "stdout.log").write_text("$finish at simulation time 100ns\n", encoding="utf-8")
+            (pass_dir / "stdout.log.pass").write_text("sh-ic01\nNo Err found\n", encoding="utf-8")
+
+            # Two failing runs sharing normalized signature (different numbers/hex, different sizes)
+            fail_a = root / "sys_tb__vcs__eth_test__101"
+            fail_a.mkdir()
+            (fail_a / "stdout.log").write_text(
+                "\n".join([
+                    "Command: simv +ntb_random_seed=101 +UVM_TESTNAME=sys_iod_test",
+                    "%E-(scb.sv: 55)[env.scb]{ 500.0} mismatch exp=0xdead got=0xbeef",
+                    "UVM_ERROR : 1",
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            (fail_a / "stdout.log.err").write_text("mismatch\n", encoding="utf-8")
+
+            fail_b = root / "sys_tb__vcs__eth_test__202"
+            fail_b.mkdir()
+            (fail_b / "stdout.log").write_text(
+                "\n".join([
+                    "Command: simv +ntb_random_seed=202 +UVM_TESTNAME=sys_iod_test",
+                    "padding " * 100,
+                    "%E-(scb.sv: 55)[env.scb]{ 900.0} mismatch exp=0x1234 got=0x5678",
+                    "UVM_ERROR : 1",
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            (fail_b / "stdout.log.err").write_text("mismatch\n", encoding="utf-8")
+
+            # Infra license failure
+            fail_lic = root / "sys_tb__vcs__lic_test__303"
+            fail_lic.mkdir()
+            (fail_lic / "stdout.log").write_text("Error-[LIC] No license key on host\n", encoding="utf-8")
+            (fail_lic / "stdout.log.err").write_text("No license key\n", encoding="utf-8")
+
+            # Completed failing run with persistent 0-byte simmer .run.lock file (must NOT be misclassified as running)
+            (root / "sys_tb__vcs__eth_test__101.run.lock").write_text("", encoding="utf-8")
+
+            # Summary directory that should be skipped
+            reg_res = root / "regression_results"
+            reg_res.mkdir()
+            (reg_res / "summary.log").write_text("summary\n", encoding="utf-8")
+
+            # Running (locked, no primary log yet) run
+            running = root / "sys_tb__vcs__active_test__404"
+            running.mkdir()
+            (root / "sys_tb__vcs__active_test__404.run.lock").write_text("pid=123\n", encoding="utf-8")
+
+            # Known signatures file matching eth mismatch
+            known_file = root / "known.json"
+            known_file.write_text(
+                json.dumps([{"label": "JIRA-123", "pattern": "scb\\.sv:55"}]),
+                encoding="utf-8",
+            )
+
+            proc = subprocess.run(
+                [sys.executable, str(CLUSTER_SCRIPT), "--root", str(root), "--known-file", str(known_file)],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            res = json.loads(proc.stdout)
+            self.assertEqual(res["summary"]["total"], 5)
+            self.assertEqual(res["summary"]["passed"], 1)
+            self.assertEqual(res["summary"]["failed"], 3)
+            self.assertEqual(res["summary"]["running"], 1)
+            self.assertEqual(res["summary"]["unique_failure_buckets"], 2)
+
+            b1, b2 = res["clusters"][0], res["clusters"][1]
+            self.assertEqual(b1["count"], 2)
+            self.assertEqual(b1["classification"], "Known")
+            self.assertEqual(b1["known_ref"], "JIRA-123")
+            # fail_a has smaller stdout.log than fail_b
+            self.assertEqual(b1["representative"]["run_name"], "sys_tb__vcs__eth_test__101")
+            self.assertEqual(b2["count"], 1)
+            self.assertEqual(b2["classification"], "Infra")
+
+
+class TestClassifyDiff(unittest.TestCase):
+    def test_routes_checklists_and_flags_checker_removal_and_waiver(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            subprocess.run(["git", "-C", str(repo), "init", "-b", "main"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(repo), "config", "user.email", "test@example.com"], check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "user.name", "Test"], check=True)
+
+            (repo / "hw" / "dv" / "scb").mkdir(parents=True)
+            (repo / "hw" / "rtl").mkdir(parents=True)
+            scb_file = repo / "hw" / "dv" / "scb" / "my_scb.sv"
+            rtl_file = repo / "hw" / "rtl" / "dut.sv"
+            el_file = repo / "hw" / "dv" / "cov_excl.el"
+            scb_file.write_text(
+                "class my_scb extends uvm_scoreboard;\n"
+                "  task check_it();\n"
+                "    `uvm_error(\"SCB\", \"mismatch\")\n"
+                "  endtask\n"
+                "endclass\n",
+                encoding="utf-8",
+            )
+            rtl_file.write_text("module dut(input logic clk); endmodule\n", encoding="utf-8")
+            el_file.write_text("# exclusions\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+            subprocess.run(["git", "-C", str(repo), "commit", "-m", "init"], check=True, capture_output=True)
+
+            # Modify scoreboard (delete uvm_error, add SVA + force), RTL, DPI, Bazel, and .el waiver
+            scb_file.write_text(
+                "class my_scb extends uvm_scoreboard;\n"
+                "  import \"DPI-C\" function int ref_step(int x);\n"
+                "  assert property (@(posedge clk) disable iff (!rst_n) a |-> b);\n"
+                "  task check_it();\n"
+                "    force dut.sig = 1'b0;\n"
+                "  endtask\n"
+                "endclass\n",
+                encoding="utf-8",
+            )
+            rtl_file.write_text("module dut(input logic clk, input logic rst_n); endmodule\n", encoding="utf-8")
+            el_file.write_text("# exclusions\nexclude foo\n", encoding="utf-8")
+            (repo / "hw" / "dv" / "BUILD").write_text("# bazel\n", encoding="utf-8")
+
+            proc = subprocess.run(
+                [sys.executable, str(CLASSIFY_SCRIPT), "--repo", str(repo)],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            res = json.loads(proc.stdout)
+            self.assertEqual(
+                set(res["checklists"]),
+                {"checklists/dpi.md", "checklists/rtl.md", "checklists/scoreboard.md", "checklists/sva.md", "checklists/uvm.md"},
+            )
+            self.assertTrue(res["summary"]["bazel_changed"])
+            self.assertTrue(any(f["kind"] == "waiver_or_exclusion" for f in res["boundary_flags"]))
+            hit_kinds = {h["kind"] for h in res["checker_risk_hits"]}
+            self.assertIn("removed_uvm_error_or_fatal", hit_kinds)
+            self.assertIn("added_force", hit_kinds)
 
 
 if __name__ == "__main__":

@@ -25,6 +25,10 @@
   "overlapping_kit_skills": [
     "rtl-dv-debugging",
     "dv-engineering",
-    "dv-test"
+    "dv-test",
+    "rtl-dv-regression",
+    "rtl-dv-review",
+    "dv-review",
+    "rtl-review"
   ]
 }

@@ -22,9 +22,11 @@ Before writing code, inspect the local DV structure (prefer `soc-lsp` for System
    - Checker/assertion/scoreboard impact (confirm no existing check is weakened)
 
 ## Step 2: Implement With Targeted Anti-Pitfall Self-Check
-Load only the reference checklist relevant to what you are writing:
-- Writing/editing UVM tests, sequences, monitors, drivers, scoreboards, or RAL → read [uvm-checklist.md](./references/uvm-checklist.md).
-- Writing/editing SVA properties, bind wrappers, or protocol assertions → read [sva-checklist.md](./references/sva-checklist.md).
+Load only the shared Layer 4 checklist relevant to what you are writing:
+- UVM tests, sequences, monitors, drivers, or RAL → [checklists/uvm.md](../../checklists/uvm.md)
+- SVA properties, bind wrappers, or protocol assertions → [checklists/sva.md](../../checklists/sva.md)
+- Scoreboards, predictors, or end-of-test checkers → [checklists/scoreboard.md](../../checklists/scoreboard.md)
+- DPI-C / C++ reference models → [checklists/dpi.md](../../checklists/dpi.md)
 - Keep non-vendor SystemVerilog compliant with lowRISC `DVCodingStyle.md` (and `VerilogCodingStyle.md` for RTL).
 - If any Bazel file (`BUILD`, `*.bzl`) changed, run `bazel run //:buildifier_fix` (non-EDA, runs locally).
 
@@ -37,6 +39,6 @@ After completing edits:
    - Explicit-approval execution checks (`soc_sim` / single-case `run_dv_single.sh`, `soc_regress`, `soc_coverage`)
 
 ## Step 4: Execute Only Selected Checks & Close With Evidence
-- Run **only** the checks explicitly selected by the engineer (via `soc-build-bazel` MCP or `adapters/xinanriver/run_dv_single.sh` under `bsub -q syn`).
-- Report exact command/tool used, target/selector, seed, commit SHA, log/artifact paths, and clearly list **Passed / Failed / Skipped / Not Run** items.
+- Run **only** the checks explicitly selected by the engineer — preferring registered `soc-build-bazel` MCP tools when `kit` is active (`adapters/xinanriver/run_dv_single.sh` under `bsub -q syn` as standalone RHEL fallback).
+- Record handoff evidence using [templates/evidence.md](../../templates/evidence.md): exact command/tool used, target/selector, seed, commit SHA, log/artifact paths, and clearly list **Passed / Failed / Skipped / Not Run** items.
 - Never report a compile-only pass (`soc_comp` / `--no-run`) as simulation validation.
