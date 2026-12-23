@@ -14,6 +14,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 PARSE_SCRIPT = REPO_ROOT / "skills" / "dv-triage-debug" / "scripts" / "parse_vcs_log.py"
 CLUSTER_SCRIPT = REPO_ROOT / "skills" / "dv-regression-triage" / "scripts" / "cluster_regression.py"
 CLASSIFY_SCRIPT = REPO_ROOT / "skills" / "dv-review" / "scripts" / "classify_diff.py"
+AUDIT_TESTPLAN_SCRIPT = REPO_ROOT / "skills" / "dv-spec-to-testplan" / "scripts" / "audit_testplan.py"
+SUMMARIZE_COV_SCRIPT = REPO_ROOT / "skills" / "dv-coverage-closure" / "scripts" / "summarize_coverage.py"
 PRETOOL_SCRIPT = REPO_ROOT / "adapters" / "xinanriver" / "pretool_guard.py"
 SESSION_SCRIPT = REPO_ROOT / "adapters" / "xinanriver" / "session_env_check.py"
 
@@ -352,6 +354,148 @@ class TestClassifyDiff(unittest.TestCase):
             hit_kinds = {h["kind"] for h in res["checker_risk_hits"]}
             self.assertIn("removed_uvm_error_or_fatal", hit_kinds)
             self.assertIn("added_force", hit_kinds)
+
+
+class TestAuditTestplan(unittest.TestCase):
+    def test_detects_duplicates_gaps_blocking_ambiguity_and_unregistered_tests(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            bzl = root / "iod_top_tests.bzl"
+            bzl.write_text(
+                'verilog_dv_test_cfg(name = "sys_iod_pcie_smoke_test")\n'
+                'verilog_dv_test_cfg(name = "sys_iod_eth_smoke_test")\n',
+                encoding="utf-8",
+            )
+            plan = root / "testplan.md"
+            plan.write_text(
+                "# Testplan\n\n"
+                "| Amb ID | Spec Ref | Issue | Impact | Severity | Status | Resolution |\n"
+                "| :--- | :--- | :--- | :--- | :--- | :--- | :--- |\n"
+                "| AMB-001 | Sec 5.1 | Default mismatch | Mode | Blocking | Open | TBD |\n"
+                "| AMB-002 | Sec 7.2 | Naming | Minor | Non-Blocking | Resolved | Done |\n\n"
+                "| VP ID | Spec Ref | Priority | Category | Objective | Test Target / Seq | Checker / SVA | Coverpoint | Status |\n"
+                "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |\n"
+                "| VP-001 | Sec 3.1 | P0 | Positive | PCIe smoke | `sys_iod_pcie_smoke_test` (pcie_seq_c) | pcie_scb | pcie_cg::cp_ok | Verified |\n"
+                "| VP-001 | Sec 3.2 | P0 | Boundary | Dup & missing cov | `sys_iod_missing_test` | TBD | N/A | Implemented |\n"
+                "| VP-002 | Sec 3.3 | P1 | Negative | Justified N/A cov | `sys_iod_eth_smoke_test` | eth_sva | N/A (directed sanity) | Planned |\n",
+                encoding="utf-8",
+            )
+
+            proc = subprocess.run(
+                [sys.executable, str(AUDIT_TESTPLAN_SCRIPT), "--plan", str(plan), "--tests-bzl", str(bzl), "--strict"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 1)
+            res = json.loads(proc.stdout)
+            self.assertEqual(res["summary"]["total_vps"], 3)
+            self.assertEqual(res["duplicate_vp_ids"], ["VP-001"])
+            self.assertEqual(res["blocking_open_ambiguities"], ["AMB-001"])
+            self.assertEqual(res["unmapped_checkers"], ["VP-001"])
+            self.assertEqual(res["unmapped_coverpoints"], ["VP-001"])
+            self.assertEqual(res["summary"]["matched_bzl_test_count"], 2)
+            self.assertEqual(res["summary"]["unregistered_test_count"], 1)
+            self.assertEqual(res["unregistered_tests"][0]["test"], "sys_iod_missing_test")
+
+
+class TestSummarizeCoverage(unittest.TestCase):
+    def test_parses_urg_text_report_and_flags_vc_cov_unr_el(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            rep = root / "urg_rep"
+            rep.mkdir()
+            (rep / "dashboard.txt").write_text(
+                "Dashboard\n"
+                "Date: Sat Dec  5 06:37:23 2026\n"
+                "Version: Y-2026.03-SP1\n"
+                "Number of tests: 42\n"
+                "-------------------------------------------------------------------------------\n"
+                "Total Coverage Summary \n"
+                "SCORE  LINE   COND   TOGGLE FSM    BRANCH ASSERT GROUP  \n"
+                " 89.79  92.59  92.32  74.08  82.65  88.56  99.67  98.65 \n",
+                encoding="utf-8",
+            )
+            (rep / "modlist.txt").write_text(
+                "Design Module List\n"
+                "Total modules in report: 3\n"
+                "-------------------------------------------------------------------------------\n"
+                "SCORE  LINE   COND   TOGGLE FSM    BRANCH ASSERT NAME\n"
+                "  0.00 --     --     --     --     --       0.00 uvm_pkg\n"
+                " 52.10  60.00  50.00  45.00  55.00  50.50 --     u_pcie_glue\n"
+                "  ----------------\n"
+                "  SCORE  LINE   COND   TOGGLE FSM    BRANCH ASSERT NAME\n"
+                "  40.00  40.00  --     --     --     --     --     u_pcie_glue ( parameter W=8 )\n"
+                "\n"
+                "----------------\n"
+                "SCORE  LINE   COND   TOGGLE FSM    BRANCH ASSERT NAME\n"
+                "100.00 100.00 100.00 100.00 100.00 100.00 100.00 u_clean_blk\n",
+                encoding="utf-8",
+            )
+            (rep / "groups.txt").write_text(
+                "Testbench Group List\n"
+                "Total groups in report: 2\n"
+                "-------------------------------------------------------------------------------\n"
+                "SCORE  INSTANCES WEIGHT GOAL   AT LEAST PER INSTANCE AUTO BIN MAX PRINT MISSING MERGE INSTANCES COMMENT NAME\n"
+                "--     --        1      100    1        0            1024         64                            uvm_cfg_cg\n"
+                " 41.87  41.87    1      100    1        1            64           64            1               sys_env_pkg::perf_cg\n",
+                encoding="utf-8",
+            )
+            (rep / "asserts.txt").write_text(
+                "Assertions\n"
+                "Summary for Assertions\n"
+                "                 NUMBER PERCENT\n"
+                "Total Number        100  100.00\n"
+                "Uncovered             1    1.00\n"
+                "Failure               0    0.00\n"
+                "-------------------------------------------------------------------------------\n"
+                "Detail Report for Assertions\n"
+                "Assertions Uncovered:\n"
+                "ASSERTIONS CATEGORY SEVERITY ATTEMPTS REAL SUCCESSES FAILURES INCOMPLETE\n"
+                "hdl_top.pcie_sva.a_uncov 0 0 1000 0 0 0\n",
+                encoding="utf-8",
+            )
+
+            el_dir = root / "cov"
+            el_dir.mkdir()
+            (el_dir / "coverage_top_exclude.f").write_text("./cov_ok.el\n./cov_bad.el\n", encoding="utf-8")
+            (el_dir / "cov_ok.el").write_text(
+                '// Do NOT feed VC Formal ANNOTATION: "VC_COV_UNR" directly to URG\n'
+                'CHECKSUM: "123 456"\nINSTANCE: hdl_top.dut.u_a\n',
+                encoding="utf-8",
+            )
+            (el_dir / "cov_bad.el").write_text(
+                'ANNOTATION: "VC_COV_UNR"\nBlock 1 "dead"\n',
+                encoding="utf-8",
+            )
+            (el_dir / "cov_orphan.el").write_text("// orphan\n", encoding="utf-8")
+
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(SUMMARIZE_COV_SCRIPT),
+                    "--report-dir",
+                    str(rep),
+                    "--el-dir",
+                    str(el_dir),
+                    "--top",
+                    "5",
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            res = json.loads(proc.stdout)
+            self.assertEqual(res["coverage"]["dashboard"]["total_summary"]["score"], 89.79)
+            self.assertEqual(res["coverage"]["dashboard"]["num_tests"], 42)
+            # uvm_pkg filtered out by default; u_clean_blk is 100.0 so only u_pcie_glue appears in worst
+            self.assertEqual(len(res["coverage"]["modules"]["worst"]), 1)
+            self.assertEqual(res["coverage"]["modules"]["worst"][0]["name"], "u_pcie_glue")
+            self.assertEqual(res["coverage"]["groups"]["worst"][0]["name"], "sys_env_pkg::perf_cg")
+            self.assertEqual(res["coverage"]["assertions"]["uncovered_count"], 1)
+            self.assertEqual(res["el_audit"]["unlisted_el_files"], ["cov_orphan.el"])
+            self.assertEqual(len(res["el_audit"]["vc_formal_syntax_risks"]), 1)
+            self.assertEqual(res["el_audit"]["vc_formal_syntax_risks"][0]["file"], "cov_bad.el")
 
 
 if __name__ == "__main__":

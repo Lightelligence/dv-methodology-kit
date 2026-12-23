@@ -1,19 +1,19 @@
 # `dv_skills_config` — Native Antigravity ASIC DV Flow Plugin
 
-Phase 1 + Phase 2 closed-loop ASIC DV plugin for Antigravity CLI (`agy`) on RHEL + LSF, architected with strict **Core vs. Adapter separation**:
+Phase 1–3 complete closed-loop ASIC DV plugin for Antigravity CLI (`agy`) on RHEL + LSF, architected with strict **Core vs. Adapter separation**:
 - **Core** (`rules/`, `skills/`, `checklists/`, `templates/`): Reusable across ASIC DV projects and compatible with both `agy` and Claude Code.
-- **Adapter** (`adapters/xinanriver/`): Tailored for XinAnRiver (`env/digital_env.sh`, `bsub -q syn`, shared VCOMP `simmer`/Bazel, and `xverif` Verdi NPI MCP).
+- **Project Packs & Adapter** (`protocols/`, `adapters/xinanriver/`): Tailored for XinAnRiver (`env/digital_env.sh`, `bsub -q syn`, shared VCOMP `simmer`/Bazel, `xverif` Verdi NPI MCP, and project-specific PCIe/Ethernet/UCIe/AXI-NoC quirk cards).
 
 ## Layout
 
 ```text
 dv_skills_config/
-├── plugin.json                         # Native agy plugin manifest (v0.2.0)
+├── plugin.json                         # Native agy plugin manifest (v0.3.0)
 ├── mcp_config.json                     # Standalone xverif MCP launcher (disabled by default when kit provides xverif)
 ├── hooks.json                          # SessionStart env snapshot + PreToolUse guardrails
 ├── rules/
 │   └── AGENTS.md                       # Layer 1: DV guardrails (Facts vs Hypotheses, no silent sim, no checker weakening)
-├── skills/                             # Layer 3: Closed-loop Core Skills (4 of 6)
+├── skills/                             # Layer 3: Closed-loop Core Skills (6 of 6)
 │   ├── dv-triage-debug/                # 1. Single-case log + xverif FSDB waveform debug
 │   │   ├── SKILL.md
 │   │   ├── scripts/parse_vcs_log.py    # Stdlib Python3 VCS/UVM/UVMF/SVA first-error JSON extractor
@@ -24,11 +24,18 @@ dv_skills_config/
 │   ├── dv-dev/                         # 3. UVM / SVA development + post-edit Check Menu
 │   │   ├── SKILL.md
 │   │   └── references/check-menu.md
-│   └── dv-review/                      # 4. Read-only diff/MR review with auto-routed checklists
+│   ├── dv-review/                      # 4. Read-only diff/MR review with auto-routed checklists
+│   │   ├── SKILL.md
+│   │   └── scripts/classify_diff.py
+│   ├── dv-spec-to-testplan/            # 5. Spec ambiguity scan + VP traceability matrix & Bazel test audit
+│   │   ├── SKILL.md
+│   │   └── scripts/audit_testplan.py
+│   └── dv-coverage-closure/            # 6. URG/VDB coverage hole classification & `.el` exclusion audit
 │       ├── SKILL.md
-│       └── scripts/classify_diff.py
+│       └── scripts/summarize_coverage.py
 ├── checklists/                         # Layer 4: On-demand checklists (uvm, sva, scoreboard, dpi, rtl)
-├── templates/                          # Layer 4: Standard report templates (bug_report, evidence, triage_report, review_report)
+├── templates/                          # Layer 4: Standard report templates (bug_report, evidence, triage_report, review_report, testplan)
+├── protocols/                          # Layer 4: On-demand project quirk cards (pcie, ethernet, ucie, axi_noc)
 ├── adapters/
 │   └── xinanriver/
 │       ├── profile.json                # Project LSF/VCS/VCOMP/xverif parameters & overlapping kit skills
@@ -39,7 +46,7 @@ dv_skills_config/
 ├── scripts/
 │   └── install.sh                      # Mount into any XinAnRiver checkout + local skill deduplication
 └── tests/
-    └── test_dv_skills_config.py        # Unit tests for log parser, clusterer, diff classifier, and hooks
+    └── test_dv_skills_config.py        # Unit tests for all Layer 2 analyzers and RHEL/LSF hooks
 ```
 
 ## Quick Mount (XinAnRiver)
@@ -61,6 +68,12 @@ Then start `agy` from inside the checkout after `source env/digital_env.sh`.
 
 # Diff classification & checklist routing for review
 ./skills/dv-review/scripts/classify_diff.py --repo /nfs/workspace/XinAnRiver/lwang/x3 --base origin/main --head HEAD
+
+# Testplan VP traceability & Bazel test registration audit
+./skills/dv-spec-to-testplan/scripts/audit_testplan.py --plan <testplan.md> --tests-bzl /nfs/workspace/XinAnRiver/lwang/x3/hw/dv/project_benches/sys/tb/tests/iod_top_tests.bzl
+
+# URG coverage report summary & `.el` exclusion audit
+./skills/dv-coverage-closure/scripts/summarize_coverage.py --report-dir /nfs/regression/$USER/latest_cov/sys_tb__vcs_cov_report_waived --el-dir /nfs/workspace/XinAnRiver/lwang/x3/hw/dv/project_benches/sys/tb/coverage --top 10
 
 # Dry-run single-case compile or sim (writes receipt JSON under out/logs/dv_single_receipts/)
 ./adapters/xinanriver/run_dv_single.sh comp --bench sys_tb --dry-run
