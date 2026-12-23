@@ -22,7 +22,13 @@ from typing import Any
 # Stage / error patterns ordered by priority
 ENV_PATTERNS = [
     (re.compile(r"No license key|Unable to checkout license|FLEXlm|SNPSLMD", re.I), "license_error"),
-    (re.compile(r"Host load exceeded threshold|TERM_MEMLIMIT|TERM_RUNLIMIT|Exited with exit code 137|Killed", re.I), "lsf_resource_kill"),
+    (
+        re.compile(
+            r"Host load exceeded threshold|TERM_MEMLIMIT|TERM_RUNLIMIT|Exited with exit code 137"
+            r"|^\s*(?:Killed|Segmentation fault|Bus error)\b"
+        ),
+        "lsf_resource_kill",
+    ),
     (re.compile(r"command not found|No such file or directory.*(vcs|simv|verdi|simmer)", re.I), "env_missing_tool"),
 ]
 
@@ -40,10 +46,11 @@ UVM_SIMPLE_RE = re.compile(
 )
 # XinAnRiver / UVMF custom report server format:
 #   %E-(file.svh: 123)[hier.path]{ 823456.789} message
+#   %E-(+file.svh:_708)[top_level_sequence____]{_887001.304} message
 #   %F-(file.svh: 123)[hier.path]{ 823456.789} message
 #   %E- VCS timeout wave flush failed: ...
 CUSTOM_UVM_STRUCTURED_RE = re.compile(
-    r"^%([EFW])-\(\s*([^:)]*?)\s*:\s*(\d+)\s*\)\[([^\]]*)\]\{\s*([^}]+?)\s*\}\s*(.*)"
+    r"^%([EFW])-\([\s_]*([^:)]*?)[\s_]*:[\s_]*(\d+)[\s_]*\)\[([^\]]*)\]\{[\s_]*([^}]+?)[\s_]*\}\s*(.*)"
 )
 CUSTOM_UVM_SIMPLE_RE = re.compile(r"^%([EF])-\s*(.*)")
 
@@ -217,31 +224,33 @@ def parse_log(log_path: str, max_context: int = 3, max_signatures: int = 8) -> d
 
             event: dict[str, Any] | None = None
 
-            # 1. Environment / license / LSF kill
-            for pat, env_tag in ENV_PATTERNS:
-                if pat.search(line):
-                    event = {
-                        "stage": "env_license",
-                        "kind": env_tag,
-                        "line": lineno,
-                        "time": None,
-                        "id": env_tag,
-                        "hierarchy": None,
-                        "source": None,
-                        "message": _truncate(line),
-                    }
-                    env_hits.append(event)
-                    sig_counts[_normalize_sig("ENV", env_tag, line)] += 1
-                    break
+            # 1. Environment / license / LSF kill (skip benign UVM info lines)
+            if not line.startswith(("%I-", "UVM_INFO")):
+                for pat, env_tag in ENV_PATTERNS:
+                    if pat.search(line):
+                        event = {
+                            "stage": "env_license",
+                            "kind": env_tag,
+                            "line": lineno,
+                            "time": None,
+                            "id": env_tag,
+                            "hierarchy": None,
+                            "source": None,
+                            "message": _truncate(line),
+                        }
+                        env_hits.append(event)
+                        sig_counts[_normalize_sig("ENV", env_tag, line)] += 1
+                        break
 
             # 2a. XinAnRiver / UVMF custom report server (%E- / %F- / %W-)
             if event is None and line.startswith(("%E-", "%F-", "%W-")):
                 m_cust = CUSTOM_UVM_STRUCTURED_RE.match(line)
                 if m_cust:
                     sev_ch, src_file, src_line, hier, sim_time, msg = m_cust.groups()
-                    src_clean = src_file.strip()
+                    src_clean = src_file.strip(" _")
                     src = f"{src_clean}:{src_line}" if src_clean else None
-                    hier_clean = hier.strip() or None
+                    hier_clean = hier.strip(" _") or None
+                    time_clean = sim_time.strip(" _")
                     if sev_ch == "W":
                         custom_warning_count += 1
                         if first_custom_warning is None:
@@ -249,7 +258,7 @@ def parse_log(log_path: str, max_context: int = 3, max_signatures: int = 8) -> d
                                 "stage": "runtime_uvm",
                                 "kind": "CUSTOM_UVM_WARNING",
                                 "line": lineno,
-                                "time": sim_time.strip(),
+                                "time": time_clean,
                                 "id": "%W-",
                                 "hierarchy": hier_clean,
                                 "source": src,
@@ -261,7 +270,7 @@ def parse_log(log_path: str, max_context: int = 3, max_signatures: int = 8) -> d
                             "stage": "timeout" if TIMEOUT_RE.search(line) else "runtime_uvm",
                             "kind": sev,
                             "line": lineno,
-                            "time": sim_time.strip(),
+                            "time": time_clean,
                             "id": f"%{sev_ch}-",
                             "hierarchy": hier_clean,
                             "source": src,

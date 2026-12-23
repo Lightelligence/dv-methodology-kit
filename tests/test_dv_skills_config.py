@@ -94,6 +94,21 @@ class TestParseVcsLog(unittest.TestCase):
         self.assertEqual(res["first_error"]["time"], "5420.125")
         self.assertEqual(res["cascade_summary"]["total_error_events"], 2)
 
+    def test_ignores_benign_killed_in_uvm_info_and_parses_underscore_padded_err(self) -> None:
+        log = "\n".join([
+            "%I-( : 0)[+ment.host_env.pcie_agt.driver_transaction_seqr[0]]{ 828953.347} Dropping response for sequence 7345, sequence not found. Probable cause: sequence exited or has been killed",
+            "%E-(+five_route_ptpx_power_seq.svh:_708)[top_level_sequence________________________________]{_887001.304} The analysis window is not a sustained five-route window",
+            "UVM_ERROR :    1",
+        ])
+        res = self._run_parser(log)
+        self.assertEqual(res["verdict"], "FAIL")
+        self.assertEqual(res["stage"], "runtime_uvm")
+        self.assertEqual(res["cascade_summary"]["env_hits"], 0)
+        self.assertEqual(res["first_error"]["kind"], "UVM_ERROR")
+        self.assertEqual(res["first_error"]["source"], "+five_route_ptpx_power_seq.svh:708")
+        self.assertEqual(res["first_error"]["hierarchy"], "top_level_sequence")
+        self.assertEqual(res["first_error"]["time"], "887001.304")
+
     def test_xinanriver_finish_and_sibling_pass_file(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             log_path = Path(td) / "stdout.log"
