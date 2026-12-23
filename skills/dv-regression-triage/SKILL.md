@@ -17,15 +17,15 @@ Never open or grep dozens of regression logs manually. Run the stdlib clustering
 
 ```bash
 # Option A: From a regression directory (e.g., $SIMRESULTS/$USER/<checkout>)
-python3 "${PLUGIN_ROOT:-/nfs/workspace/XinAnRiver/lwang/dv_skills_config}/skills/dv-regression-triage/scripts/cluster_regression.py" \
+python3 "${PLUGIN_ROOT:-/nfs/workspace/XinAnRiver/lwang/dv-skills-kit}/skills/dv-regression-triage/scripts/cluster_regression.py" \
   --root <regression_dir> [--known-file <known_signatures.json>]
 
 # Option B: From simmer's last run record
-python3 "${PLUGIN_ROOT:-/nfs/workspace/XinAnRiver/lwang/dv_skills_config}/skills/dv-regression-triage/scripts/cluster_regression.py" \
+python3 "${PLUGIN_ROOT:-/nfs/workspace/XinAnRiver/lwang/dv-skills-kit}/skills/dv-regression-triage/scripts/cluster_regression.py" \
   --results-json .simmer/results.json
 
 # Option C: Explicit subset of run directories
-python3 "${PLUGIN_ROOT:-/nfs/workspace/XinAnRiver/lwang/dv_skills_config}/skills/dv-regression-triage/scripts/cluster_regression.py" \
+python3 "${PLUGIN_ROOT:-/nfs/workspace/XinAnRiver/lwang/dv-skills-kit}/skills/dv-regression-triage/scripts/cluster_regression.py" \
   --runs <run_dir_1> <run_dir_2> ...
 ```
 

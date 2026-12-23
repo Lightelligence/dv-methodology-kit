@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Antigravity PreToolUse guardrail hook for dv_skills_config (RHEL / LSF).
+"""Antigravity PreToolUse guardrail hook for dv-skills-kit (RHEL / LSF).
 
 Enforces hard redlines:
 1. DENY bare license-consuming EDA commands on login hosts (vcs/vlogan/vhdlan/
@@ -106,7 +106,7 @@ def _check_command(cmdline: str) -> tuple[str, str | None]:
     if re.search(r"\bsimmer\b", cmdline) and re.search(r"--dir[-_]suffix\b", cmdline):
         return (
             "deny",
-            "[dv_skills_config] Blocked: `--dir-suffix` forks the shared `<bench>__VCS_VCOMP` database. "
+            "[dv-skills-kit] Blocked: `--dir-suffix` forks the shared `<bench>__VCS_VCOMP` database. "
             "Reuse shared VCOMP per project policy.",
         )
 
@@ -132,7 +132,7 @@ def _check_command(cmdline: str) -> tuple[str, str | None]:
                     q_val = q_match.group(1) if q_match else "<default>"
                     return (
                         "deny",
-                        f"[dv_skills_config] Blocked: EDA jobs must use LSF queue `-q syn` (got `{q_val}`); "
+                        f"[dv-skills-kit] Blocked: EDA jobs must use LSF queue `-q syn` (got `{q_val}`); "
                         "other queues fail with `No license key`.",
                     )
             # Gate wildcard regressions under bsub
@@ -140,7 +140,7 @@ def _check_command(cmdline: str) -> tuple[str, str | None]:
                 if "--no-run" not in seg:
                     return (
                         "force_ask",
-                        "[dv_skills_config] Multi-test/wildcard `simmer` regression detected. Confirm explicit engineer authorization before launching.",
+                        "[dv-skills-kit] Multi-test/wildcard `simmer` regression detected. Confirm explicit engineer authorization before launching.",
                     )
             continue
 
@@ -151,7 +151,7 @@ def _check_command(cmdline: str) -> tuple[str, str | None]:
                 continue
             return (
                 "deny",
-                f"[dv_skills_config] Blocked bare `{exe}` on login host. "
+                f"[dv-skills-kit] Blocked bare `{exe}` on login host. "
                 "Use registered MCP (`soc-build-bazel` / `xverif`) or `adapters/xinanriver/run_dv_single.sh` under `bsub -q syn`.",
             )
 
@@ -160,7 +160,7 @@ def _check_command(cmdline: str) -> tuple[str, str | None]:
             if any(k in seg for k in ("--config=vcs", "lint_test", "tb_test", "//hw/dv/", "//hw/rtl/")):
                 return (
                     "deny",
-                    "[dv_skills_config] Blocked bare EDA `bazel test/coverage` on login host. "
+                    "[dv-skills-kit] Blocked bare EDA `bazel test/coverage` on login host. "
                     "Submit via `bsub -q syn`, `soc-build-bazel` MCP, or `adapters/xinanriver/run_dv_single.sh`.",
                 )
 
@@ -169,7 +169,7 @@ def _check_command(cmdline: str) -> tuple[str, str | None]:
             if re.search(r"\b(regress|regress-cov|regress-lsf|sanity|gatesim-sim|gatesim-corners|sim)\b", seg):
                 return (
                     "force_ask",
-                    "[dv_skills_config] Makefile simulation/regression target requires explicit engineer confirmation.",
+                    "[dv-skills-kit] Makefile simulation/regression target requires explicit engineer confirmation.",
                 )
 
     return "allow", None
@@ -197,13 +197,13 @@ def _check_edits(tool_name: str, args: dict[str, Any]) -> tuple[str, str | None]
             if pat.search(norm):
                 return (
                     "deny",
-                    f"[dv_skills_config] Blocked edit to protected path `{path}` (pinned kit / generated / .git).",
+                    f"[dv-skills-kit] Blocked edit to protected path `{path}` (pinned kit / generated / .git).",
                 )
         for pat in WAIVER_EDIT_PATTERNS:
             if pat.search(norm):
                 return (
                     "force_ask",
-                    f"[dv_skills_config] Editing waiver/exclusion file `{path}` requires explicit engineer confirmation and root-cause evidence.",
+                    f"[dv-skills-kit] Editing waiver/exclusion file `{path}` requires explicit engineer confirmation and root-cause evidence.",
                 )
     return "allow", None
 

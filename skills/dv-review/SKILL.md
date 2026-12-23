@@ -17,10 +17,10 @@ Run the stdlib diff classifier on the target scope (working tree, staged diff, c
 
 ```bash
 # Working tree vs HEAD
-python3 "${PLUGIN_ROOT:-/nfs/workspace/XinAnRiver/lwang/dv_skills_config}/skills/dv-review/scripts/classify_diff.py" --repo .
+python3 "${PLUGIN_ROOT:-/nfs/workspace/XinAnRiver/lwang/dv-skills-kit}/skills/dv-review/scripts/classify_diff.py" --repo .
 
 # Branch or commit range (e.g., MR review)
-python3 "${PLUGIN_ROOT:-/nfs/workspace/XinAnRiver/lwang/dv_skills_config}/skills/dv-review/scripts/classify_diff.py" --repo . --base origin/main --head HEAD
+python3 "${PLUGIN_ROOT:-/nfs/workspace/XinAnRiver/lwang/dv-skills-kit}/skills/dv-review/scripts/classify_diff.py" --repo . --base origin/main --head HEAD
 ```
 
 Inspect the JSON output for:

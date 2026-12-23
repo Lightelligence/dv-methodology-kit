@@ -15,7 +15,7 @@ Turn requirements and specifications into an auditable, ambiguity-checked Verifi
 ## Step 1: Gather Spec Baseline & Project Context
 1. Identify the authoritative spec inputs (design doc, Confluence/Jira requirement, `.rdl`, or RTL integration header) and record the exact version/SHA.
 2. Check `$XWIKI_DIR` (if set, e.g., `docs/xwiki/de/` and `docs/xwiki/dv/`) for existing subsystem contracts, known spec discrepancies, and existing test/coverage architecture.
-3. Load only the matching Layer 4 protocol quirk card(s) under `${PLUGIN_ROOT:-/nfs/workspace/XinAnRiver/lwang/dv_skills_config}/protocols/` (`pcie.md`, `ethernet.md`, `ucie.md`, `axi_noc.md`) — never bulk-load unrelated cards.
+3. Load only the matching Layer 4 protocol quirk card(s) under `${PLUGIN_ROOT:-/nfs/workspace/XinAnRiver/lwang/dv-skills-kit}/protocols/` (`pcie.md`, `ethernet.md`, `ucie.md`, `axi_noc.md`) — never bulk-load unrelated cards.
 4. Check existing test registrations (e.g., `hw/dv/project_benches/sys/tb/tests/iod_top_tests.bzl` and existing `sys_env_pkg` sequences/covergroups) so new VPs reuse existing test targets where appropriate instead of duplicating benches.
 
 ## Step 2: Run Spec Ambiguity & Gap Scan First
@@ -28,7 +28,7 @@ Log every finding in Section 3 (`Spec Ambiguities & Open Questions`) of the test
 
 ## Step 3: Decompose into Atomic Verification Points (VPs)
 Start from the Layer 4 template:
-- `${PLUGIN_ROOT:-/nfs/workspace/XinAnRiver/lwang/dv_skills_config}/templates/testplan.md`
+- `${PLUGIN_ROOT:-/nfs/workspace/XinAnRiver/lwang/dv-skills-kit}/templates/testplan.md`
 
 Break each requirement into atomic, independently checkable VPs covering all relevant categories:
 - **Positive**: nominal datapaths, mode matrices, valid configuration sweeps.
@@ -48,7 +48,7 @@ Every VP row in the matrix must map to:
 Always run the stdlib Python auditor on the generated or updated Markdown testplan:
 
 ```bash
-python3 "${PLUGIN_ROOT:-/nfs/workspace/XinAnRiver/lwang/dv_skills_config}/skills/dv-spec-to-testplan/scripts/audit_testplan.py" \
+python3 "${PLUGIN_ROOT:-/nfs/workspace/XinAnRiver/lwang/dv-skills-kit}/skills/dv-spec-to-testplan/scripts/audit_testplan.py" \
   --plan <path/to/testplan.md> \
   --tests-bzl hw/dv/project_benches/sys/tb/tests/iod_top_tests.bzl
 ```

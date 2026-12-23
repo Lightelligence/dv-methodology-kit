@@ -19,7 +19,7 @@ Choose the matching read-only inspection path:
 Run the stdlib Python summarizer first:
 
 ```bash
-python3 "${PLUGIN_ROOT:-/nfs/workspace/XinAnRiver/lwang/dv_skills_config}/skills/dv-coverage-closure/scripts/summarize_coverage.py" \
+python3 "${PLUGIN_ROOT:-/nfs/workspace/XinAnRiver/lwang/dv-skills-kit}/skills/dv-coverage-closure/scripts/summarize_coverage.py" \
   --report-dir <path/to/urg_report_dir> \
   --el-dir hw/dv/project_benches/sys/tb/coverage \
   --top 15
@@ -43,7 +43,7 @@ When you need exact uncovered lines, branches, FSM arcs, or covergroup bins insi
    - Flag any `.el` file containing VC Formal `ANNOTATION: "VC_COV_UNR"` syntax (URG rejects it with syntax error).
    - Flag orphaned `.el` files not referenced by `coverage_top_exclude.f` or missing manifest entries.
    - Remember URG **silently drops** exclusion blocks whose `CHECKSUM` drifts after an RTL or vendor-IP update.
-3. Load only the matching Layer 4 protocol quirk card under `${PLUGIN_ROOT:-/nfs/workspace/XinAnRiver/lwang/dv_skills_config}/protocols/` if the hole involves PCIe, Ethernet, UCIe, or AXI/NoC constraints.
+3. Load only the matching Layer 4 protocol quirk card under `${PLUGIN_ROOT:-/nfs/workspace/XinAnRiver/lwang/dv-skills-kit}/protocols/` if the hole involves PCIe, Ethernet, UCIe, or AXI/NoC constraints.
 
 ## Step 3: Classify Every Top Coverage Hole
 For each top uncovered item (module/FSM/branch/assertion/covergroup bin), inspect the exact RTL/SV/TB source lines and assign **exactly one** category:

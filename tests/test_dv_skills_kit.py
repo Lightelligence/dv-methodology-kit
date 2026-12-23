@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for dv_skills_config core parser and RHEL/LSF hooks."""
+"""Unit tests for dv-skills-kit core parser and RHEL/LSF hooks."""
 
 from __future__ import annotations
 
@@ -209,7 +209,7 @@ class TestSessionStartHook(unittest.TestCase):
         )
         data = json.loads(proc.stdout)
         self.assertIn("injectSteps", data)
-        self.assertTrue(data["injectSteps"][0]["systemMessage"]["systemMessage"].startswith("[dv_skills_config env snapshot]"))
+        self.assertTrue(data["injectSteps"][0]["systemMessage"]["systemMessage"].startswith("[dv-skills-kit env snapshot]"))
 
 
 class TestClusterRegression(unittest.TestCase):

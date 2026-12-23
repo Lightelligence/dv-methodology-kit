@@ -15,7 +15,7 @@ Follow this 6-step evidence-first loop. Keep raw logs and wide waveform dumps ou
 Never read a large VCS/UVM log wholesale. Run the stdlib log parser first:
 
 ```bash
-python3 "${PLUGIN_ROOT:-/nfs/workspace/XinAnRiver/lwang/dv_skills_config}/skills/dv-triage-debug/scripts/parse_vcs_log.py" <path/to/sim.log>
+python3 "${PLUGIN_ROOT:-/nfs/workspace/XinAnRiver/lwang/dv-skills-kit}/skills/dv-triage-debug/scripts/parse_vcs_log.py" <path/to/sim.log>
 ```
 
 Extract and record:
