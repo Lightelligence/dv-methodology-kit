@@ -1,6 +1,17 @@
 {
-  "name": "dv_skills_config",
-  "displayName": "ASIC DV Flow (dv_skills_config)",
-  "version": "0.3.0",
-  "description": "Closed-loop ASIC DV plugin (debug, regression triage, UVM/SVA dev, code review, spec-to-testplan, coverage closure + Layer 4 checklists/templates/protocols) for Antigravity CLI on RHEL/LSF, with core/adapter separation."
+  "name": "dv-skills-config",
+  "displayName": "ASIC DV Flow (dv-skills-config)",
+  "version": "0.3.1",
+  "description": "Closed-loop ASIC DV plugin (debug, regression triage, UVM/SVA dev, code review, spec-to-testplan, coverage closure + Layer 4 checklists/templates/protocols) for Antigravity CLI on RHEL/LSF, with core/adapter separation.",
+  "logo": "assets/logo.svg",
+  "keywords": [
+    "asic",
+    "dv",
+    "uvm",
+    "sva",
+    "vcs",
+    "verdi",
+    "xverif",
+    "coverage"
+  ]
 }

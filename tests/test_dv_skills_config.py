@@ -498,5 +498,22 @@ class TestSummarizeCoverage(unittest.TestCase):
             self.assertEqual(res["el_audit"]["vc_formal_syntax_risks"][0]["file"], "cov_bad.el")
 
 
+class TestPluginManifests(unittest.TestCase):
+    def test_plugin_and_mcp_manifests_follow_antigravity_strict_rules(self) -> None:
+        manifest = json.loads((REPO_ROOT / "plugin.json").read_text(encoding="utf-8"))
+        self.assertRegex(manifest["name"], r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+        logo_rel = manifest.get("logo")
+        self.assertTrue(logo_rel and (REPO_ROOT / logo_rel).is_file())
+
+        mcp_text = (REPO_ROOT / "mcp_config.json").read_text(encoding="utf-8")
+        mcp = json.loads(mcp_text)
+        self.assertNotIn("$PLUGIN_ROOT", mcp_text)
+        self.assertEqual(mcp["mcpServers"]["xverif"]["command"], "bash")
+        self.assertEqual(
+            mcp["mcpServers"]["xverif"]["args"],
+            ["${PLUGIN_ROOT}/adapters/xinanriver/xverif_mcp.sh"],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

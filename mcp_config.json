@@ -1,11 +1,9 @@
 {
   "mcpServers": {
     "xverif": {
-      "command": "sh",
+      "command": "bash",
       "args": [
-        "-c",
-        "exec \"$PLUGIN_ROOT/adapters/xinanriver/xverif_mcp.sh\" \"$@\"",
-        "dv-xverif-launcher"
+        "${PLUGIN_ROOT}/adapters/xinanriver/xverif_mcp.sh"
       ],
       "env": {
         "XVERIF_MCP_BACKEND": "lsf",
