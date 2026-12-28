@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Antigravity SessionStart hook for dv-skills-kit (RHEL / XinAnRiver).
+"""Antigravity SessionStart hook for dv-methodology-kit (RHEL / XinAnRiver).
 
 Checks VCS_HOME, VERDI_HOME, XVERIF_HOME, LSF (bsub), simmer, and SIMRESULTS,
 then injects a compact one-block environment snapshot into the session.
@@ -55,7 +55,7 @@ def main() -> int:
         warnings.append(f"XVERIF_HOME missing ({xverif})")
 
     lines = [
-        "[dv-skills-kit env snapshot]",
+        "[dv-methodology-kit env snapshot]",
         f"EDA: VCS={vcs} | Verdi={verdi} | xverif={'ok' if xverif_ok else 'MISSING'} | bsub={'ok' if bsub_ok else 'MISSING'} | SIMRESULTS={simresults}",
         f"Project: digital_env.sh={'present' if has_digital_env else 'absent'} | last_simmer_results={'present' if simmer_results.is_file() else 'none'} | queue=syn",
     ]

@@ -29,7 +29,7 @@ description: >-
 1. **测试点意图（绝不瞎猜）**：
    - 若项目配置了测试点镜像或表格（如 `.md` / `.xlsx`），可用内置无剧透提取脚本（默认隐藏 `补充信息` 列）：
      ```bash
-     python3 "${PLUGIN_ROOT:-/nfs/workspace/XinAnRiver/lwang/dv-skills-kit}/skills/wave-inspector/scripts/extract_tp_brief.py" \
+     python3 "${PLUGIN_ROOT:-/nfs/workspace/XinAnRiver/lwang/dv-methodology-kit}/skills/wave-inspector/scripts/extract_tp_brief.py" \
        --source <testpoint_md_or_xlsx> --case <testcase>
      ```
    - 若未提供或未匹配到该用例，**严禁猜测测试意图**，直接向用户询问来源（本地测试点文件、Confluence 页面 ID/URL via `atlassian-dc` MCP，或直接贴出 `name + detail` 原文）。

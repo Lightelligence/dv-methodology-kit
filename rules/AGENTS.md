@@ -1,6 +1,6 @@
-# ASIC DV Flow Guardrails (`dv-skills-kit`)
+# ASIC DV Flow Guardrails (`dv-methodology-kit`)
 
-These rules apply whenever `dv-skills-kit` is active. They complement project `AGENTS.md` / `.claude/CLAUDE.md` without overriding stricter project gates.
+These rules apply whenever `dv-methodology-kit` is active. They complement project `AGENTS.md` / `.claude/CLAUDE.md` without overriding stricter project gates.
 
 ## 1. Evidence-First Discipline (Facts vs Hypotheses)
 - Always separate **Confirmed Facts** (backed by exact file:line, commit SHA, seed, simulator, run ID, timestamp, and signal value) from **Hypotheses** (unverified theories).

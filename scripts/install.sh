@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Mount/unmount dv-skills-kit into a XinAnRiver checkout (or another RHEL DV project).
+# Mount/unmount dv-methodology-kit into a XinAnRiver checkout (or another RHEL DV project).
 #
 # What it does (idempotent, never modifies tracked files in target repo):
-#   1. Symlinks <target>/.agents/plugins/dv-skills-kit -> <this repo>
+#   1. Symlinks <target>/.agents/plugins/dv-methodology-kit -> <this repo>
 #   2. Reads overlapping_kit_skills from adapters/xinanriver/profile.json and hides
 #      them in <target>/.claude/settings.local.json (skillOverrides)
 #   3. Removes those overlapping symlinks from <target>/.agents/skills/
@@ -43,7 +43,7 @@ if [[ -z "${TARGET_REPO}" ]]; then
 fi
 
 TARGET_REPO="$(cd "${TARGET_REPO}" && pwd)"
-PLUGIN_LINK="${TARGET_REPO}/.agents/plugins/dv-skills-kit"
+PLUGIN_LINK="${TARGET_REPO}/.agents/plugins/dv-methodology-kit"
 
 if [[ "${UNINSTALL}" == "1" ]]; then
   rm -rf "${PLUGIN_LINK}"
@@ -59,7 +59,7 @@ echo "[ok] Mounted plugin: ${PLUGIN_LINK} -> ${PLUGIN_ROOT}"
 
 # Remind about xverif MCP status relative to kit plugin
 if [[ -f "${TARGET_REPO}/.agents/plugins/kit/mcp_config.json" ]] && grep -q '"xverif"' "${TARGET_REPO}/.agents/plugins/kit/mcp_config.json"; then
-  echo "[info] Detected kit plugin defines 'xverif' MCP (kit_xverif); dv-skills-kit's xverif server stays disabled by default to avoid duplicate tool schemas."
+  echo "[info] Detected kit plugin defines 'xverif' MCP (kit_xverif); dv-methodology-kit's xverif server stays disabled by default to avoid duplicate tool schemas."
 fi
 
 # Update .claude/settings.local.json (gitignored) & .agents/skills/ using profile.json list

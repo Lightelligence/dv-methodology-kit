@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deterministic RHEL xverif MCP launcher for dv-skills-kit.
+# Deterministic RHEL xverif MCP launcher for dv-methodology-kit.
 # Ensures XVERIF_HOME, VCS_HOME, VERDI_HOME, and LSF env are present before
 # starting xverif_mcp.server (avoiding login-shell env drift in MCP subprocesses).
 set -Eeuo pipefail
@@ -17,7 +17,7 @@ fi
 
 xverif_home="${XVERIF_HOME:-/nfs/dv/shared/dv_repos/xverif}"
 if [[ ! -d "${xverif_home}" ]]; then
-  echo "dv-skills-kit xverif MCP error: XVERIF_HOME not found: ${xverif_home}" >&2
+  echo "dv-methodology-kit xverif MCP error: XVERIF_HOME not found: ${xverif_home}" >&2
   exit 2
 fi
 
@@ -33,7 +33,7 @@ if [[ -z "${python_bin}" ]]; then
 fi
 
 if [[ -z "${python_bin}" || ! -x "${python_bin}" ]]; then
-  echo "dv-skills-kit xverif MCP error: usable python3 not found" >&2
+  echo "dv-methodology-kit xverif MCP error: usable python3 not found" >&2
   exit 2
 fi
 

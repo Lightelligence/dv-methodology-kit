@@ -17,7 +17,7 @@ description: >
 ## 常用命令
 
 ```bash
-S="${PLUGIN_ROOT:-/nfs/workspace/XinAnRiver/lwang/dv-skills-kit}/skills/sim-heartbeat-monitor/scripts/sim_watch.py"
+S="${PLUGIN_ROOT:-/nfs/workspace/XinAnRiver/lwang/dv-methodology-kit}/skills/sim-heartbeat-monitor/scripts/sim_watch.py"
 
 python3 "$S" --job <job_id>                                       # 通过 LSF job 反查运行目录
 python3 "$S" --dir <regression_root>/<worktree>/<run_dir>         # 离线复查已知运行目录
@@ -58,7 +58,7 @@ python3 "$S" --dir <run_dir> --json                               # 输出结构
 ## 批量巡检在跑作业
 
 ```bash
-S="${PLUGIN_ROOT:-/nfs/workspace/XinAnRiver/lwang/dv-skills-kit}/skills/sim-heartbeat-monitor/scripts/sim_watch.py"
+S="${PLUGIN_ROOT:-/nfs/workspace/XinAnRiver/lwang/dv-methodology-kit}/skills/sim-heartbeat-monitor/scripts/sim_watch.py"
 for j in $(bjobs -u "$USER" -noheader -o "jobid stat" | awk '$2=="RUN"{print $1}'); do
   printf '== %s\n' "$j"
   python3 "$S" --job "$j" | sed -n '1,2p'
@@ -69,4 +69,4 @@ done
 
 - 实时介入运行中仿真（UCLI 断点/变量）：用 `xsimdebug`。
 - 失败日志首错与波形反推：用 `dv-triage-debug` + `xverif`。
-- 验证脚本自身回归：`bash "${PLUGIN_ROOT:-/nfs/workspace/XinAnRiver/lwang/dv-skills-kit}/skills/sim-heartbeat-monitor/scripts/selftest.sh"`。
+- 验证脚本自身回归：`bash "${PLUGIN_ROOT:-/nfs/workspace/XinAnRiver/lwang/dv-methodology-kit}/skills/sim-heartbeat-monitor/scripts/selftest.sh"`。

@@ -1,4 +1,4 @@
-# `dv-skills-kit` — Native Antigravity ASIC DV Flow Plugin
+# `dv-methodology-kit` — Native Antigravity ASIC DV Flow Plugin
 
 Phase 1–3 complete closed-loop ASIC DV plugin for Antigravity CLI (`agy`) on RHEL + LSF, architected with strict **Core vs. Adapter separation**:
 - **Core** (`rules/`, `skills/`, `checklists/`, `templates/`): Reusable across ASIC DV projects and compatible with both `agy` and Claude Code.
@@ -7,7 +7,7 @@ Phase 1–3 complete closed-loop ASIC DV plugin for Antigravity CLI (`agy`) on R
 ## Layout
 
 ```text
-dv-skills-kit/
+dv-methodology-kit/
 ├── plugin.json                         # Native agy plugin manifest (v0.4.0)
 ├── mcp_config.json                     # Standalone xverif MCP launcher (disabled by default when kit provides xverif)
 ├── hooks.json                          # SessionStart env snapshot + PreToolUse guardrails
@@ -56,7 +56,7 @@ dv-skills-kit/
 ├── scripts/
 │   └── install.sh                      # Mount into any XinAnRiver checkout + local skill deduplication
 └── tests/
-    └── test_dv_skills_kit.py           # Unit tests for all Layer 2 analyzers and RHEL/LSF hooks
+    └── test_dv_methodology_kit.py           # Unit tests for all Layer 2 analyzers and RHEL/LSF hooks
 ```
 
 ## Quick Mount (XinAnRiver)
