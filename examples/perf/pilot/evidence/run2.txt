@@ -1,0 +1,1 @@
+SYNTHETIC fixture; slot S02, p99=176ns

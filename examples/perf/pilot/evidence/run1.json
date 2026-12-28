@@ -1,0 +1,56 @@
+{
+  "mode": "DEMO",
+  "slot_id": "S01",
+  "run_id": "DEMO-1",
+  "revisions": {
+    "rtl": "demo-rtl",
+    "tb": "demo-tb",
+    "spec": "demo-spec",
+    "plan": "demo-plan",
+    "config": "demo-config",
+    "vip": "demo-vip"
+  },
+  "configuration": "demo-config",
+  "platform": "RTL",
+  "seed": 1,
+  "execution_status": "COMPLETED",
+  "exit_code": 0,
+  "metrics": {
+    "offered_load": {
+      "value": 99,
+      "unit": "pct"
+    },
+    "samples": {
+      "value": 12000,
+      "unit": "count"
+    },
+    "correlation_errors": {
+      "value": 0,
+      "unit": "count"
+    },
+    "p99_latency": {
+      "value": 140,
+      "unit": "ns"
+    },
+    "data_mismatch": {
+      "value": 0,
+      "unit": "count"
+    },
+    "unexpected_loss": {
+      "value": 0,
+      "unit": "count"
+    },
+    "achieved_outstanding": {
+      "value": 32,
+      "unit": "count"
+    }
+  },
+  "artifacts": [
+    {
+      "path": "run1.txt",
+      "sha256": "b61f27a571750375f3e0977931097582fed3d5073962bba0cfca6998951f957e"
+    }
+  ],
+  "scenario": "baseline",
+  "plan_sha256": "4f3f315a0aad63df1124679c0bfd61598f6e1b49971840b7630105a2125a3d9d"
+}

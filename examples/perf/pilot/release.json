@@ -1,0 +1,14 @@
+{
+  "mode": "DEMO",
+  "revisions": {
+    "rtl": "demo-rtl",
+    "tb": "demo-tb",
+    "spec": "demo-spec",
+    "plan": "demo-plan",
+    "config": "demo-config",
+    "vip": "demo-vip"
+  },
+  "reviewer": "DEMO-reviewer",
+  "review_record": "DEMO-only",
+  "plan_sha256": "4f3f315a0aad63df1124679c0bfd61598f6e1b49971840b7630105a2125a3d9d"
+}

@@ -10,6 +10,8 @@ description: >-
 
 # ASIC DV / RTL Code Review (`dv-review`)
 
+For performance criteria, measurement or evidence changes, also use [dv-perf-review](../dv-perf-review/SKILL.md).
+
 Default strictly to **read-only** inspection. Do not modify source files or launch EDA tools during review.
 
 ## Step 1: Classify the Diff Deterministically First

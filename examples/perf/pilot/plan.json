@@ -1,0 +1,258 @@
+{
+  "mode": "DEMO",
+  "revision": "demo-plan",
+  "spec_revision": "demo-spec",
+  "reviewer": "DEMO-reviewer",
+  "review_record": "DEMO-only",
+  "audit": [
+    {
+      "id": "A01",
+      "domain": "UCIe to SerDes",
+      "dimension": "latency",
+      "disposition": "MANDATORY",
+      "requirement_ids": [
+        "PERF-001"
+      ],
+      "reviewer": "DEMO-reviewer",
+      "review_record": "DEMO-only"
+    }
+  ],
+  "requirements": [
+    {
+      "id": "PERF-001",
+      "source": "illustrative candidate; not actual spec",
+      "statement": "Illustrative P99 latency <= 180ns; scenario budgets must be approved",
+      "owner": "IO-DV",
+      "reviewer": "DEMO-reviewer",
+      "review_record": "DEMO-only"
+    }
+  ],
+  "slots": [
+    {
+      "id": "S01",
+      "requirement_id": "PERF-001",
+      "scenario": "baseline",
+      "configuration": "demo-config",
+      "platform": "RTL",
+      "seed": 1,
+      "measurement_contract": {
+        "path": "measurement.md",
+        "sha256": "efa45bb34ca2ce123c4e7edf0d9b19306d566c12c453a958f571fefb3781de98"
+      },
+      "owner": "IO-DV",
+      "validity": [
+        {
+          "metric": "offered_load",
+          "unit": "pct",
+          "op": "min",
+          "value": 95
+        },
+        {
+          "metric": "samples",
+          "unit": "count",
+          "op": "min",
+          "value": 10000
+        },
+        {
+          "metric": "correlation_errors",
+          "unit": "count",
+          "op": "eq",
+          "value": 0
+        }
+      ],
+      "acceptance": [
+        {
+          "metric": "p99_latency",
+          "unit": "ns",
+          "op": "max",
+          "value": 180
+        },
+        {
+          "metric": "data_mismatch",
+          "unit": "count",
+          "op": "eq",
+          "value": 0
+        },
+        {
+          "metric": "unexpected_loss",
+          "unit": "count",
+          "op": "eq",
+          "value": 0
+        }
+      ],
+      "reviewer": "DEMO-reviewer",
+      "review_record": "DEMO-only"
+    },
+    {
+      "id": "S02",
+      "requirement_id": "PERF-001",
+      "scenario": "continuous",
+      "configuration": "demo-config",
+      "platform": "RTL",
+      "seed": 1,
+      "measurement_contract": {
+        "path": "measurement.md",
+        "sha256": "efa45bb34ca2ce123c4e7edf0d9b19306d566c12c453a958f571fefb3781de98"
+      },
+      "owner": "IO-DV",
+      "validity": [
+        {
+          "metric": "offered_load",
+          "unit": "pct",
+          "op": "min",
+          "value": 95
+        },
+        {
+          "metric": "samples",
+          "unit": "count",
+          "op": "min",
+          "value": 10000
+        },
+        {
+          "metric": "correlation_errors",
+          "unit": "count",
+          "op": "eq",
+          "value": 0
+        }
+      ],
+      "acceptance": [
+        {
+          "metric": "p99_latency",
+          "unit": "ns",
+          "op": "max",
+          "value": 180
+        },
+        {
+          "metric": "data_mismatch",
+          "unit": "count",
+          "op": "eq",
+          "value": 0
+        },
+        {
+          "metric": "unexpected_loss",
+          "unit": "count",
+          "op": "eq",
+          "value": 0
+        }
+      ],
+      "reviewer": "DEMO-reviewer",
+      "review_record": "DEMO-only"
+    },
+    {
+      "id": "S03",
+      "requirement_id": "PERF-001",
+      "scenario": "contention",
+      "configuration": "demo-config",
+      "platform": "RTL",
+      "seed": 1,
+      "measurement_contract": {
+        "path": "measurement.md",
+        "sha256": "efa45bb34ca2ce123c4e7edf0d9b19306d566c12c453a958f571fefb3781de98"
+      },
+      "owner": "IO-DV",
+      "validity": [
+        {
+          "metric": "offered_load",
+          "unit": "pct",
+          "op": "min",
+          "value": 95
+        },
+        {
+          "metric": "samples",
+          "unit": "count",
+          "op": "min",
+          "value": 10000
+        },
+        {
+          "metric": "correlation_errors",
+          "unit": "count",
+          "op": "eq",
+          "value": 0
+        }
+      ],
+      "acceptance": [
+        {
+          "metric": "p99_latency",
+          "unit": "ns",
+          "op": "max",
+          "value": 180
+        },
+        {
+          "metric": "data_mismatch",
+          "unit": "count",
+          "op": "eq",
+          "value": 0
+        },
+        {
+          "metric": "unexpected_loss",
+          "unit": "count",
+          "op": "eq",
+          "value": 0
+        },
+        {
+          "metric": "achieved_outstanding",
+          "unit": "count",
+          "op": "min",
+          "value": 32
+        }
+      ],
+      "reviewer": "DEMO-reviewer",
+      "review_record": "DEMO-only"
+    },
+    {
+      "id": "S04",
+      "requirement_id": "PERF-001",
+      "scenario": "post-recovery",
+      "configuration": "demo-config",
+      "platform": "RTL",
+      "seed": 1,
+      "measurement_contract": {
+        "path": "measurement.md",
+        "sha256": "efa45bb34ca2ce123c4e7edf0d9b19306d566c12c453a958f571fefb3781de98"
+      },
+      "owner": "IO-DV",
+      "validity": [
+        {
+          "metric": "offered_load",
+          "unit": "pct",
+          "op": "min",
+          "value": 95
+        },
+        {
+          "metric": "samples",
+          "unit": "count",
+          "op": "min",
+          "value": 10000
+        },
+        {
+          "metric": "correlation_errors",
+          "unit": "count",
+          "op": "eq",
+          "value": 0
+        }
+      ],
+      "acceptance": [
+        {
+          "metric": "p99_latency",
+          "unit": "ns",
+          "op": "max",
+          "value": 180
+        },
+        {
+          "metric": "data_mismatch",
+          "unit": "count",
+          "op": "eq",
+          "value": 0
+        },
+        {
+          "metric": "unexpected_loss",
+          "unit": "count",
+          "op": "eq",
+          "value": 0
+        }
+      ],
+      "reviewer": "DEMO-reviewer",
+      "review_record": "DEMO-only"
+    }
+  ]
+}

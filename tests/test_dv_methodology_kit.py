@@ -514,7 +514,7 @@ class TestPluginManifests(unittest.TestCase):
             ["${PLUGIN_ROOT}/adapters/xinanriver/xverif_mcp.sh"],
         )
 
-    def test_all_15_skills_and_migrated_scripts_present(self) -> None:
+    def test_skill_inventory(self) -> None:
         expected_skills = {
             "dv-triage-debug",
             "dv-regression-triage",
@@ -522,6 +522,10 @@ class TestPluginManifests(unittest.TestCase):
             "dv-review",
             "dv-spec-to-testplan",
             "dv-coverage-closure",
+            "dv-perf-plan",
+            "dv-perf-implement",
+            "dv-perf-review",
+            "dv-perf-closure",
             "ral-csr-selfcheck",
             "netlist-structural-check",
             "reset-release-settle-check",
@@ -535,6 +539,7 @@ class TestPluginManifests(unittest.TestCase):
         actual_skills = {p.parent.name for p in (REPO_ROOT / "skills").glob("*/SKILL.md")}
         self.assertEqual(actual_skills, expected_skills)
 
+    def test_migrated_scripts(self) -> None:
         # Run migrated sim-heartbeat-monitor selftest (uses temp dirs only, no LSF/bkill)
         selftest = REPO_ROOT / "skills" / "sim-heartbeat-monitor" / "scripts" / "selftest.sh"
         env = dict(__import__("os").environ, PYTHON=sys.executable)
