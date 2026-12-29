@@ -1,0 +1,23 @@
+{
+  "mode": "PROJECT",
+  "plan_sha256": "",
+  "waivers": [
+    {
+      "id": "WAIV-001",
+      "slot_id": "S03",
+      "requirement_id": "PERF-001",
+      "status": "APPROVED",
+      "risk_severity": "MEDIUM",
+      "quantified_risk": "",
+      "mitigation": "",
+      "approver": "",
+      "approval_record": "",
+      "expires_date": "2026-12-31",
+      "expires_milestone": "M3_RTL_FREEZE",
+      "disallowed_milestones": [
+        "TAPE_OUT",
+        "A0_SIGNOFF"
+      ]
+    }
+  ]
+}

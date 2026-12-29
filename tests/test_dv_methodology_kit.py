@@ -197,6 +197,39 @@ class TestPretoolGuard(unittest.TestCase):
         res = self._eval("edit_file", {"Path": "/repo/hw/dv/coverage/cov_fsm_unreachable.el"})
         self.assertEqual(res["decision"], "force_ask")
 
+    def test_blocks_perf_evidence_edit(self) -> None:
+        for path in (
+            "/repo/dv/performance/ucie/evidence/run1.json",
+            "/repo/dv/perf/evidence/index.json",
+        ):
+            res = self._eval("edit_file", {"Path": path})
+            self.assertEqual(res["decision"], "deny", msg=path)
+
+    def test_asks_on_frozen_perf_baseline_and_gate_edit(self) -> None:
+        for path in (
+            "/repo/dv/performance/ucie/plan.json",
+            "/repo/dv/perf/release.json",
+            "/repo/dv/performance/ucie/qualification.json",
+            "/repo/dv/performance/ucie/waivers.json",
+            "/repo/dv/performance/ucie/correlation.json",
+            "/repo/dv/performance/ucie/tiers.json",
+            "/repo/dv/performance/ucie/measurement.md",
+            "/repo/skills/dv-perf-closure/scripts/gate.py",
+            "/repo/skills/dv-perf-closure/scripts/verify_samples.py",
+            "/repo/skills/dv-perf-closure/scripts/check_correlation.py",
+            "/repo/skills/dv-perf-closure/scripts/select_tier.py",
+        ):
+            res = self._eval("edit_file", {"Path": path})
+            self.assertEqual(res["decision"], "force_ask", msg=path)
+
+    def test_allows_kit_pilot_example_and_template_edits(self) -> None:
+        for path in (
+            "/repo/examples/perf/pilot/plan.json",
+            "/repo/templates/perf/measurement.md",
+        ):
+            res = self._eval("edit_file", {"Path": path})
+            self.assertEqual(res["decision"], "allow", msg=path)
+
 
 class TestSessionStartHook(unittest.TestCase):
     def test_emits_valid_protojson(self) -> None:
