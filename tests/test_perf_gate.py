@@ -395,5 +395,239 @@ class VerifySamplesTests(unittest.TestCase):
             self.assertEqual(rep["hop_breakdown"]["hops"]["rx"]["mean_ns"], 40.0)
 
 
+corr_spec = importlib.util.spec_from_file_location(
+    "check_correlation", ROOT / "skills/dv-perf-closure/scripts/check_correlation.py"
+)
+check_correlation = importlib.util.module_from_spec(corr_spec)
+corr_spec.loader.exec_module(check_correlation)
+
+tier_spec = importlib.util.spec_from_file_location(
+    "select_tier", ROOT / "skills/dv-perf-closure/scripts/select_tier.py"
+)
+select_tier = importlib.util.module_from_spec(tier_spec)
+tier_spec.loader.exec_module(select_tier)
+
+
+class P2ChipWideTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name) / "pilot"
+        shutil.copytree(ROOT / "examples/perf/pilot", self.base)
+        self.plan_path = self.base / "plan.json"
+        self.release_path = self.base / "release.json"
+        self.qual_path = self.base / "qualification.json"
+        self.ev_dir = self.base / "evidence"
+        self.plan_hash = gate.digest(self.plan_path)
+
+    def _write_corr(self, model_val=144.0, ref_rev="demo-rtl", max_err=5.0):
+        data = {
+            "mode": "DEMO",
+            "plan_sha256": self.plan_hash,
+            "reviewer": "Arch-Lead",
+            "review_record": "REV-CORR-1",
+            "correlations": [
+                {
+                    "id": "CORR-001",
+                    "workload": "baseline",
+                    "configuration": "demo-config",
+                    "reference_platform": "RTL",
+                    "reference_slot_id": "S01",
+                    "reference_revision": ref_rev,
+                    "model_platform": "ARCH_MODEL",
+                    "model_revision": "arch-v2.1",
+                    "max_error_pct": max_err,
+                    "metrics": [
+                        {
+                            "metric": "p99_latency",
+                            "unit": "ns",
+                            "reference_value": 140.0,
+                            "model_value": model_val,
+                        }
+                    ],
+                    "owner": "Perf-Arch",
+                    "reviewer": "DV-Lead",
+                    "review_record": "REV-CORR-1",
+                }
+            ],
+        }
+        p = self.base / "correlation.json"
+        p.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        return p
+
+    def test_correlation_passes_against_trusted_evidence_and_catches_error_and_stale_rtl(self):
+        # 144 vs 140 = +2.86% <= 5% -> PASS
+        c_ok = self._write_corr(model_val=144.0)
+        r = check_correlation.evaluate_correlation(
+            c_ok, release_path=self.release_path, evidence_dir=self.ev_dir, allow_demo=True
+        )
+        self.assertTrue(r["ok"], msg=r)
+        self.assertEqual(r["correlation_gate"], "PASS")
+        self.assertAlmostEqual(r["results"][0]["metrics"][0]["bias_pct"], 2.8571, places=3)
+
+        # 125 vs 140 = -10.71% optimistic model error > 5% -> FAIL
+        c_bad = self._write_corr(model_val=125.0)
+        r_bad = check_correlation.evaluate_correlation(
+            c_bad, release_path=self.release_path, evidence_dir=self.ev_dir, allow_demo=True
+        )
+        self.assertFalse(r_bad["ok"])
+        self.assertEqual(r_bad["counts"]["FAIL"], 1)
+
+        # Stale RTL revision vs release.json -> STALE
+        c_stale = self._write_corr(model_val=144.0, ref_rev="old-rtl")
+        r_stale = check_correlation.evaluate_correlation(
+            c_stale, release_path=self.release_path, allow_demo=True
+        )
+        self.assertFalse(r_stale["ok"])
+        self.assertEqual(r_stale["counts"]["STALE"], 1)
+
+    def _write_waivers(self, *, status="APPROVED", exp_date="2027-06-30", exp_ms="M3_FREEZE"):
+        data = {
+            "mode": "DEMO",
+            "plan_sha256": self.plan_hash,
+            "waivers": [
+                {
+                    "id": "WAIV-001",
+                    "slot_id": "S03",
+                    "requirement_id": "PERF-001",
+                    "status": status,
+                    "risk_severity": "MEDIUM",
+                    "quantified_risk": "Contention P99 192ns vs 180ns (+6.7%)",
+                    "mitigation": "SW QoS pacing enabled until M3 RTL fix",
+                    "approver": "VP-Silicon",
+                    "approval_record": "JIRA-WAIV-101",
+                    "expires_date": exp_date,
+                    "expires_milestone": exp_ms,
+                    "disallowed_milestones": ["TAPE_OUT", "A0_SIGNOFF"],
+                }
+            ],
+        }
+        p = self.base / "waivers.json"
+        p.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        return p
+
+    def test_waivers_audit_never_inflates_pass_and_enforces_expiry(self):
+        wp = self._write_waivers()
+        # Active at M2 on 2026-12-29: S03 stays FAIL, evidence_gate stays BLOCKED, PASS stays 2!
+        r = gate.evaluate(
+            self.plan_path,
+            self.release_path,
+            self.qual_path,
+            self.ev_dir,
+            True,
+            waivers_path=wp,
+            milestone="M2_DEV",
+            as_of="2026-12-29",
+        )
+        self.assertEqual(r["evidence_gate"], "BLOCKED")
+        self.assertEqual(r["counts"]["PASS"], 2)
+        self.assertEqual(r["waiver_audit"]["active_waived_slots"], ["S03"])
+        self.assertEqual(r["waiver_audit"]["unwaived_open_slots"], ["S04"])
+        self.assertEqual(r["waiver_audit"]["expired_waivers"], [])
+
+        # Automatically expires at TAPE_OUT (disallowed_milestones)
+        r_to = gate.evaluate(
+            self.plan_path,
+            self.release_path,
+            self.qual_path,
+            self.ev_dir,
+            True,
+            waivers_path=wp,
+            milestone="TAPE_OUT",
+            as_of="2026-12-29",
+        )
+        self.assertEqual(r_to["waiver_audit"]["expired_waivers"], ["WAIV-001"])
+        self.assertEqual(r_to["waiver_audit"]["active_waived_slots"], [])
+        self.assertEqual(r_to["waiver_audit"]["unwaived_open_slots"], ["S03", "S04"])
+
+        # Automatically expires after expires_date
+        r_late = gate.evaluate(
+            self.plan_path,
+            self.release_path,
+            self.qual_path,
+            self.ev_dir,
+            True,
+            waivers_path=wp,
+            milestone="M2_DEV",
+            as_of="2027-07-01",
+        )
+        self.assertEqual(r_late["waiver_audit"]["expired_waivers"], ["WAIV-001"])
+
+    def _write_tiers(self, milestone_all=True):
+        data = {
+            "mode": "DEMO",
+            "plan_sha256": self.plan_hash,
+            "tiers": {
+                "pr": {
+                    "description": "Fast smoke",
+                    "slots": ["S01", "S02"],
+                    "budget_minutes": 30,
+                    "require_full_closure": False,
+                },
+                "milestone": {
+                    "description": "Full signoff",
+                    "all_slots": milestone_all,
+                    "slots": ["S01", "S02"] if not milestone_all else None,
+                    "budget_minutes": 720,
+                    "require_full_closure": True,
+                },
+            },
+            "change_impact_rules": [
+                {
+                    "paths": ["hw/rtl/ucie/**", "hw/rtl/eth/*"],
+                    "slots": ["S03"],
+                    "reason": "UCIe/Eth datapath change",
+                }
+            ],
+        }
+        p = self.base / "tiers.json"
+        p.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        return p
+
+    def test_ci_tiering_change_impact_and_scoped_gate(self):
+        tp = self._write_tiers()
+        # PR tier without changed files selects S01, S02
+        sel = select_tier.resolve_tier_slots(self.plan_path, tp, "pr")
+        self.assertFalse(sel["full_milestone_closure"])
+        self.assertEqual([s["slot_id"] for s in sel["selected_slots"]], ["S01", "S02"])
+        self.assertEqual(sel["skipped_mandatory_slots"], ["S03", "S04"])
+
+        # PR tier with UCIe RTL diff adds S03 via change-impact rule
+        sel_imp = select_tier.resolve_tier_slots(
+            self.plan_path, tp, "pr", changed_files=["hw/rtl/ucie/sub/rx_fifo.sv"]
+        )
+        self.assertEqual([s["slot_id"] for s in sel_imp["selected_slots"]], ["S01", "S02", "S03"])
+
+        # Scoped PR evaluation passes S01+S02 while explicitly marking full_milestone_closure=False
+        r_pr = gate.evaluate(
+            self.plan_path,
+            self.release_path,
+            self.qual_path,
+            self.ev_dir,
+            True,
+            tiers_path=tp,
+            tier_name="pr",
+        )
+        self.assertEqual(r_pr["evidence_gate"], "PASS")
+        self.assertFalse(r_pr["tier"]["full_milestone_closure"])
+        self.assertEqual(r_pr["tier"]["skipped_mandatory_slots"], ["S03", "S04"])
+
+        # Milestone tier omitting mandatory slots fails closed
+        tp_bad = self._write_tiers(milestone_all=False)
+        with self.assertRaises(ValueError):
+            select_tier.resolve_tier_slots(self.plan_path, tp_bad, "milestone")
+        r_ms_bad = gate.evaluate(
+            self.plan_path,
+            self.release_path,
+            self.qual_path,
+            self.ev_dir,
+            True,
+            tiers_path=tp_bad,
+            tier_name="milestone",
+        )
+        self.assertEqual(r_ms_bad["evidence_gate"], "BLOCKED")
+        self.assertTrue(any("omits mandatory slots" in e for e in r_ms_bad["errors"]))
+
+
 if __name__ == "__main__":
     unittest.main()

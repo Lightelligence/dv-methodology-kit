@@ -85,6 +85,32 @@ python3 skills/dv-perf-closure/scripts/verify_samples.py \
 - Recovery / low-power: `recovery_time_us` (`us`), `wakeup_latency_ns` (`ns`)
 - Hop breakdown: optional `hop_latencies` object on `evidence.json` (e.g. `{"ucie_rx": {"mean_ns": 32.0, "p99_ns": 38.0}, ...}`) validated by `gate.py` and surfaced with `--include-metrics`.
 
+### Chip-wide rollout: Cross-platform correlation, Waivers & CI Tiering
+
+```sh
+# 1. Verify RTL <-> Emulation / Arch Perf Model correlation against trusted evidence & release RTL
+python3 skills/dv-perf-closure/scripts/check_correlation.py \
+  --correlation "$PERF/correlation.json" \
+  --release "$PERF/release.json" \
+  --evidence "$PERF/evidence"
+
+# 2. Audit structured waivers with automatic date & milestone expiry (never inflates PASS)
+python3 skills/dv-perf-closure/scripts/gate.py \
+  --plan "$PERF/plan.json" --release "$PERF/release.json" \
+  --qualification "$PERF/qualification.json" --evidence "$PERF/evidence" \
+  --waivers "$PERF/waivers.json" --milestone "M3_RTL_FREEZE"
+
+# 3. Select CI slots by tier + git change-impact, and run scoped tier evaluation
+python3 skills/dv-perf-closure/scripts/select_tier.py \
+  --plan "$PERF/plan.json" --tiers "$PERF/tiers.json" \
+  --tier pr --git-diff-base origin/main --repo /path/to/chip_repo
+
+python3 skills/dv-perf-closure/scripts/gate.py \
+  --plan "$PERF/plan.json" --release "$PERF/release.json" \
+  --qualification "$PERF/qualification.json" --evidence "$PERF/evidence" \
+  --tiers "$PERF/tiers.json" --tier pr
+```
+
 | Result | Interpretation |
 | --- | --- |
 | NOT_RUN | No record for a required slot |

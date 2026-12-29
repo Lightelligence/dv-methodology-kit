@@ -1,0 +1,47 @@
+{
+  "mode": "PROJECT",
+  "plan_sha256": "",
+  "reviewer": "",
+  "review_record": "",
+  "platform_strategy": [
+    {
+      "platform": "RTL",
+      "scope": "Cycle-accurate microarchitecture timing, short-window latency/goodput, hop-by-hop breakdown",
+      "limitations": "Short wall-clock window; cannot run multi-millisecond thermal/HBM-refresh traces"
+    },
+    {
+      "platform": "EMULATION",
+      "scope": "Long-window P99.9 tails, real firmware/driver traffic, HBM refresh, link retrain recovery",
+      "limitations": "Limited cycle-level waveform visibility; lower debug throughput"
+    },
+    {
+      "platform": "ARCH_MODEL",
+      "scope": "Chip-wide architectural exploration, workload sweeps, power/perf tradeoff modeling",
+      "limitations": "Abstracted microarchitecture; valid only within reviewed RTL correlation error bounds"
+    }
+  ],
+  "correlations": [
+    {
+      "id": "CORR-001",
+      "workload": "ucie_eth_steady_state",
+      "configuration": "",
+      "reference_platform": "RTL",
+      "reference_slot_id": "S01",
+      "reference_revision": "",
+      "model_platform": "ARCH_MODEL",
+      "model_revision": "",
+      "max_error_pct": 5.0,
+      "metrics": [
+        {
+          "metric": "p99_latency",
+          "unit": "ns",
+          "reference_value": 0,
+          "model_value": 0
+        }
+      ],
+      "owner": "",
+      "reviewer": "",
+      "review_record": ""
+    }
+  ]
+}

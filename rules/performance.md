@@ -57,14 +57,22 @@ and due dates. Escalate spec gaps to Architecture and RTL defects to Design.
 ## Q4 — Review the release candidate
 
 Require current evidence for every slot. Resolve outstanding issues and document
-risks for the release authority. A waiver remains a separate decision with
-explicit owner, quantified risk, scope and expiry, and never increases the
-verified pass count. The offline checker has no waiver bypass.
+risks for the release authority. Verify cross-platform correlation
+(`RTL ↔ Emulation/FPGA ↔ Arch Perf Model`) against bounded error tolerances so
+architecture-level projections remain calibrated to current RTL. Use tiered CI
+execution (`pr` / `nightly` / `milestone` with change-impact routing) for fast
+feedback, but never treat a non-milestone tier pass as full milestone closure.
 
-Separate write access to approved inputs, gate code and collected outputs.
-Agents must never modify collected performance evidence records or alter frozen
-plan, release, qualification, measurement contract or gate files without
-explicit engineer and DV Lead approval. Run a reviewed gate in trusted project
-CI. Verify review records, collection provenance, independent checks and
-sign-off decisions outside this tool. Only the release authority can approve
-release.
+A waiver remains a separate, structured decision (`waivers.json`) with explicit
+approver, approval record, quantified risk, mitigation, expiry date, milestone
+expiry and disallowed sign-off milestones (such as `TAPE_OUT`). Expired or
+revoked waivers block risk acceptance, and active waivers never increase the
+verified pass count or bypass `evidence_gate`.
+
+Separate write access to approved inputs, gate/verifier code and collected
+outputs. Agents must never modify collected performance evidence records or
+alter frozen plan, release, qualification, waiver, correlation, tier,
+measurement contract or gate/verifier files without explicit engineer and DV
+Lead approval. Run a reviewed gate in trusted project CI. Verify review records,
+collection provenance, independent checks and sign-off decisions outside this
+tool. Only the release authority can approve release.

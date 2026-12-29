@@ -61,9 +61,9 @@ PERF_EVIDENCE_FORBIDDEN_PATTERNS = [
 ]
 
 PERF_BASELINE_ASK_PATTERNS = [
-    re.compile(r"(?:^|/)(?:perf|performance)/(?:[^/]+/)*(?:plan|release|qualification)\.json$", re.I),
+    re.compile(r"(?:^|/)(?:perf|performance)/(?:[^/]+/)*(?:plan|release|qualification|waivers|correlation|tiers)\.json$", re.I),
     re.compile(r"(?:^|/)(?:perf|performance)/(?:[^/]+/)*measurement\.md$", re.I),
-    re.compile(r"(?:^|/)dv-perf-closure/scripts/gate\.py$", re.I),
+    re.compile(r"(?:^|/)dv-perf-closure/scripts/(?:gate|verify_samples|check_correlation|select_tier)\.py$", re.I),
 ]
 
 PERF_EXEMPT_PREFIXES = (

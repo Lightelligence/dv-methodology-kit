@@ -1,0 +1,55 @@
+{
+  "mode": "PROJECT",
+  "plan_sha256": "",
+  "tiers": {
+    "pr": {
+      "description": "Fast PR smoke subset on core critical paths",
+      "slots": [
+        "S01"
+      ],
+      "budget_minutes": 30,
+      "require_full_closure": false
+    },
+    "nightly": {
+      "description": "Nightly contention and sustained-load perf regression",
+      "slots": [
+        "S01",
+        "S02",
+        "S03"
+      ],
+      "budget_minutes": 180,
+      "require_full_closure": false
+    },
+    "milestone": {
+      "description": "Full mandatory milestone sign-off closure (must include 100% of plan slots)",
+      "all_slots": true,
+      "budget_minutes": 720,
+      "require_full_closure": true
+    }
+  },
+  "change_impact_rules": [
+    {
+      "paths": [
+        "hw/rtl/ucie/*",
+        "hw/rtl/ucie/**",
+        "hw/rtl/eth/*",
+        "hw/rtl/eth/**"
+      ],
+      "slots": [
+        "S01",
+        "S03"
+      ],
+      "reason": "UCIe/Ethernet datapath RTL modification"
+    },
+    {
+      "paths": [
+        "hw/rtl/reset/*",
+        "hw/rtl/serdes/**"
+      ],
+      "slots": [
+        "S04"
+      ],
+      "reason": "Reset or SerDes recovery path modification"
+    }
+  ]
+}
