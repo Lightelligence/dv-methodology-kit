@@ -55,6 +55,22 @@ FORBIDDEN_EDIT_PATTERNS = [
     re.compile(r"(?:^|/)\.git(?:/|$)"),
 ]
 
+PERF_EVIDENCE_FORBIDDEN_PATTERNS = [
+    re.compile(r"(?:^|/)evidence/index\.json$", re.I),
+    re.compile(r"(?:^|/)(?:perf|performance)/(?:[^/]+/)*evidence/[^/]+\.json$", re.I),
+]
+
+PERF_BASELINE_ASK_PATTERNS = [
+    re.compile(r"(?:^|/)(?:perf|performance)/(?:[^/]+/)*(?:plan|release|qualification)\.json$", re.I),
+    re.compile(r"(?:^|/)(?:perf|performance)/(?:[^/]+/)*measurement\.md$", re.I),
+    re.compile(r"(?:^|/)dv-perf-closure/scripts/gate\.py$", re.I),
+]
+
+PERF_EXEMPT_PREFIXES = (
+    re.compile(r"(?:^|/)examples/perf/"),
+    re.compile(r"(?:^|/)templates/perf/"),
+)
+
 WAIVER_EDIT_PATTERNS = [
     re.compile(r"\.el$", re.I),
     re.compile(r"(?:waiv|excl|suppress)", re.I),
@@ -200,6 +216,22 @@ def _check_edits(tool_name: str, args: dict[str, Any]) -> tuple[str, str | None]
                     "deny",
                     f"[dv-methodology-kit] Blocked edit to protected path `{path}` (pinned kit / generated / .git).",
                 )
+        is_perf_exempt = any(pat.search(norm) for pat in PERF_EXEMPT_PREFIXES)
+        if not is_perf_exempt:
+            for pat in PERF_EVIDENCE_FORBIDDEN_PATTERNS:
+                if pat.search(norm):
+                    return (
+                        "deny",
+                        f"[dv-methodology-kit] Blocked edit to collected performance evidence `{path}`. "
+                        "Performance run records and index.json must be produced only by a trusted regression collector.",
+                    )
+            for pat in PERF_BASELINE_ASK_PATTERNS:
+                if pat.search(norm):
+                    return (
+                        "force_ask",
+                        f"[dv-methodology-kit] Editing frozen performance governance file `{path}` requires "
+                        "explicit DV Lead / Architecture / Methodology Owner approval.",
+                    )
         for pat in WAIVER_EDIT_PATTERNS:
             if pat.search(norm):
                 return (

@@ -210,9 +210,117 @@ def load_runs(evidence_dir, mode, slots):
     return evs
 
 
-def assess_slot(s, candidates, rev, plan_hash, evidence_dir):
+def _validate_hop_latencies(hops):
+    if not isinstance(hops, dict) or not hops:
+        return False
+    for k, v in hops.items():
+        if not text(k) or not isinstance(v, dict):
+            return False
+        if "value" in v:
+            if not text(v.get("unit")) or not numeric(v.get("value")):
+                return False
+        else:
+            numeric_keys = [nk for nk in ("mean_ns", "p50_ns", "p95_ns", "p99_ns", "max_ns") if nk in v]
+            if not numeric_keys or not all(numeric(v[nk]) for nk in numeric_keys):
+                return False
+    return True
+
+
+def _load_baseline_metrics(baseline_path):
+    bp = Path(baseline_path)
+    by_slot = {}
+    if bp.is_dir():
+        for _, e in records(bp):
+            sid = e.get("slot_id")
+            if text(sid) and isinstance(e.get("metrics"), dict):
+                by_slot[sid] = e["metrics"]
+        return by_slot
+    data = read(bp)
+    require(isinstance(data, dict) and isinstance(data.get("results"), list), "invalid baseline report")
+    for row in data["results"]:
+        sid = row.get("slot_id")
+        obs = row.get("observed_metrics")
+        if text(sid) and isinstance(obs, dict):
+            by_slot[sid] = obs
+    return by_slot
+
+
+def _compute_drift(slots, current_metrics, baseline_metrics, drift_pct):
+    slot_reports = []
+    regressed_count = 0
+    for sid, s in slots.items():
+        cur_m = current_metrics.get(sid)
+        base_m = baseline_metrics.get(sid)
+        if not cur_m or not base_m:
+            continue
+        deltas = []
+        for c in s["acceptance"]:
+            k = c["metric"]
+            cm = cur_m.get(k)
+            bm = base_m.get(k)
+            if (
+                not isinstance(cm, dict)
+                or not isinstance(bm, dict)
+                or cm.get("unit") != c["unit"]
+                or bm.get("unit") != c["unit"]
+                or not numeric(cm.get("value"))
+                or not numeric(bm.get("value"))
+            ):
+                continue
+            cv = float(cm["value"])
+            bv = float(bm["value"])
+            delta = cv - bv
+            if bv != 0:
+                pct = (delta / abs(bv)) * 100.0
+            else:
+                pct = 0.0 if cv == 0 else (100.0 if delta > 0 else -100.0)
+            op = c["op"]
+            if op == "max":
+                # Higher is worse
+                if pct > drift_pct:
+                    direction = "REGRESSED"
+                elif pct < -drift_pct:
+                    direction = "IMPROVED"
+                else:
+                    direction = "STABLE"
+            elif op == "min":
+                # Lower is worse
+                if pct < -drift_pct:
+                    direction = "REGRESSED"
+                elif pct > drift_pct:
+                    direction = "IMPROVED"
+                else:
+                    direction = "STABLE"
+            else:
+                direction = "REGRESSED" if cv != bv else "STABLE"
+            if direction == "REGRESSED":
+                regressed_count += 1
+            deltas.append(
+                {
+                    "metric": k,
+                    "unit": c["unit"],
+                    "op": op,
+                    "baseline": bv,
+                    "current": cv,
+                    "delta": round(delta, 6),
+                    "delta_pct": round(pct, 4),
+                    "direction": direction,
+                }
+            )
+        if deltas:
+            slot_reports.append({"slot_id": sid, "scenario": s["scenario"], "metrics": deltas})
+    return {
+        "threshold_pct": drift_pct,
+        "regressed_count": regressed_count,
+        "slots": slot_reports,
+    }
+
+
+def assess_slot(s, candidates, rev, plan_hash, evidence_dir, include_metrics=False):
     status = "NOT_RUN"
     why = []
+    observed_metrics = None
+    hop_latencies = None
     current = [
         e for e in candidates if e.get("revisions") == rev and e.get("plan_sha256") == plan_hash
     ]
@@ -245,7 +353,12 @@ def assess_slot(s, candidates, rev, plan_hash, evidence_dir):
             why = ["missing or hash-mismatched artifact"]
         elif not isinstance(e.get("metrics"), dict):
             why = ["missing metrics"]
+        elif "hop_latencies" in e and not _validate_hop_latencies(e["hop_latencies"]):
+            why = ["invalid hop_latencies structure"]
         else:
+            observed_metrics = e["metrics"]
+            if "hop_latencies" in e:
+                hop_latencies = e["hop_latencies"]
             invalid_inputs, unmet_inputs = compare(s["validity"], e["metrics"])
             invalid_outputs, missed_targets = compare(s["acceptance"], e["metrics"])
             if invalid_inputs or unmet_inputs or invalid_outputs:
@@ -257,7 +370,7 @@ def assess_slot(s, candidates, rev, plan_hash, evidence_dir):
                 why = missed_targets
             else:
                 status = "PASS"
-    return {
+    row = {
         "slot_id": s["id"],
         "requirement_id": s["requirement_id"],
         "scenario": s["scenario"],
@@ -266,12 +379,29 @@ def assess_slot(s, candidates, rev, plan_hash, evidence_dir):
         "status": status,
         "reasons": why,
     }
+    if include_metrics and observed_metrics is not None:
+        row["observed_metrics"] = observed_metrics
+    if include_metrics and hop_latencies is not None:
+        row["hop_latencies"] = hop_latencies
+    return row, observed_metrics
 
 
-def evaluate(plan_path, release_path, qual_path, evidence_dir, allow_demo=False):
+def evaluate(
+    plan_path,
+    release_path,
+    qual_path,
+    evidence_dir,
+    allow_demo=False,
+    *,
+    baseline_path=None,
+    drift_pct=5.0,
+    fail_on_drift=False,
+    include_metrics=False,
+):
     errors = []
     results = []
     mode = "UNKNOWN"
+    baseline_drift = None
     try:
         plan_data = plan_path.read_bytes()
         plan, release, qual = parse(plan_data), read(release_path), read(qual_path)
@@ -304,8 +434,22 @@ def evaluate(plan_path, release_path, qual_path, evidence_dir, allow_demo=False)
             )
         slots = validate_plan(plan, plan_path)
         evs = load_runs(evidence_dir, mode, slots)
+        current_metrics = {}
         for k, s in slots.items():
-            results.append(assess_slot(s, evs[k], rev, plan_hash, evidence_dir))
+            row, obs = assess_slot(
+                s, evs[k], rev, plan_hash, evidence_dir, include_metrics=include_metrics
+            )
+            results.append(row)
+            if obs is not None:
+                current_metrics[k] = obs
+        if baseline_path is not None:
+            require(numeric(drift_pct) and drift_pct >= 0, "invalid drift_pct")
+            base_metrics = _load_baseline_metrics(baseline_path)
+            baseline_drift = _compute_drift(slots, current_metrics, base_metrics, float(drift_pct))
+            if fail_on_drift and baseline_drift["regressed_count"] > 0:
+                errors.append(
+                    f"baseline drift regression detected: {baseline_drift['regressed_count']} metric(s) exceeded {drift_pct}%"
+                )
     except (
         ValueError,
         KeyError,
@@ -331,7 +475,7 @@ def evaluate(plan_path, release_path, qual_path, evidence_dir, allow_demo=False)
             row["passed"] += 1
         else:
             row["open_slots"].append(r["slot_id"])
-    return {
+    report = {
         "mode": mode,
         "requirements": by_requirement,
         "evidence_gate": "PASS" if ok else "BLOCKED",
@@ -340,6 +484,9 @@ def evaluate(plan_path, release_path, qual_path, evidence_dir, allow_demo=False)
         "counts": counts,
         "results": results,
     }
+    if baseline_drift is not None:
+        report["baseline_drift"] = baseline_drift
+    return report
 
 
 def main():
@@ -349,10 +496,22 @@ def main():
     p.add_argument("--qualification", required=True)
     p.add_argument("--evidence", required=True)
     p.add_argument("--allow-demo", action="store_true")
+    p.add_argument("--include-metrics", action="store_true")
+    p.add_argument("--baseline", help="previous gate report (--include-metrics) or evidence dir for drift comparison")
+    p.add_argument("--drift-pct", type=float, default=5.0, help="relative regression alert threshold pct (default: 5.0)")
+    p.add_argument("--fail-on-drift", action="store_true", help="block gate when baseline drift exceeds --drift-pct")
     p.add_argument("--out")
     a = p.parse_args()
     report = evaluate(
-        Path(a.plan), Path(a.release), Path(a.qualification), Path(a.evidence), a.allow_demo
+        Path(a.plan),
+        Path(a.release),
+        Path(a.qualification),
+        Path(a.evidence),
+        a.allow_demo,
+        baseline_path=Path(a.baseline) if a.baseline else None,
+        drift_pct=a.drift_pct,
+        fail_on_drift=a.fail_on_drift,
+        include_metrics=a.include_metrics,
     )
     output = json.dumps(report, indent=2, ensure_ascii=False)
     print(output)

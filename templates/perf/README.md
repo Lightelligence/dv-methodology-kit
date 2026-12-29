@@ -52,6 +52,39 @@ python3 skills/dv-perf-closure/scripts/gate.py \
   --qualification "$PERF/qualification.json" --evidence "$PERF/evidence"
 ~~~
 
+To save a metrics-bearing snapshot for future drift tracking or compare against a
+previous baseline report (or previous `evidence/` directory):
+
+~~~sh
+# Save baseline snapshot with per-slot observed_metrics and optional hop_latencies
+python3 skills/dv-perf-closure/scripts/gate.py \
+  --plan "$PERF/plan.json" --release "$PERF/release.json" \
+  --qualification "$PERF/qualification.json" --evidence "$PERF/evidence" \
+  --include-metrics --out "$PERF/reports/baseline_report.json"
+
+# Evaluate current run with relative baseline drift detection (alert > 5%; add --fail-on-drift for strict CI)
+python3 skills/dv-perf-closure/scripts/gate.py \
+  --plan "$PERF/plan.json" --release "$PERF/release.json" \
+  --qualification "$PERF/qualification.json" --evidence "$PERF/evidence" \
+  --include-metrics --baseline "$PERF/reports/baseline_report.json" --drift-pct 5.0
+~~~
+
+To independently recompute percentiles, steady-state split-window convergence,
+censored/in-flight sample counts, per-flow Jain's Fairness Index, and hop-by-hop
+reconciliation from raw transaction samples (JSONL or CSV):
+
+~~~sh
+python3 skills/dv-perf-closure/scripts/verify_samples.py \
+  "$PERF/evidence/raw/run1_samples.jsonl" \
+  --evidence "$PERF/evidence/run1.json" \
+  --max-drift-pct 10.0 --min-fairness 0.95
+~~~
+
+### Standard optional metrics & hop breakdown conventions
+- Fairness / starvation: `jains_fairness` (`ratio`), `max_inter_grant_ns` (`ns`)
+- Recovery / low-power: `recovery_time_us` (`us`), `wakeup_latency_ns` (`ns`)
+- Hop breakdown: optional `hop_latencies` object on `evidence.json` (e.g. `{"ucie_rx": {"mean_ns": 32.0, "p99_ns": 38.0}, ...}`) validated by `gate.py` and surfaced with `--include-metrics`.
+
 | Result | Interpretation |
 | --- | --- |
 | NOT_RUN | No record for a required slot |
