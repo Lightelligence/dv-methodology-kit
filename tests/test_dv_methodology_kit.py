@@ -501,10 +501,63 @@ class TestSummarizeCoverage(unittest.TestCase):
 
 class TestPluginManifests(unittest.TestCase):
     def test_plugin_manifest_follows_antigravity_strict_rules(self) -> None:
-        manifest = json.loads((REPO_ROOT / "plugin.json").read_text(encoding="utf-8"))
+        manifest = json.loads((REPO_ROOT / ".antigravity-plugin" / "plugin.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["$schema"], "https://antigravity.google/schemas/v1/plugin.json")
         self.assertRegex(manifest["name"], r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
         logo_rel = manifest.get("logo")
         self.assertTrue(logo_rel and (REPO_ROOT / logo_rel).is_file())
+        allowed_antigravity_keys = {
+            "$schema", "name", "displayName", "display_name", "description", "version",
+            "disabled", "logo", "suggestedPrompts", "suggested_prompts", "skills",
+            "author", "homepage", "repository",
+        }
+        self.assertTrue(set(manifest).issubset(allowed_antigravity_keys))
+        self.assertLessEqual(len(manifest.get("suggestedPrompts", [])), 3)
+
+    def test_multi_client_manifests_and_marketplaces_are_aligned(self) -> None:
+        portable = json.loads((REPO_ROOT / "plugin.json").read_text(encoding="utf-8"))
+        antigravity = json.loads((REPO_ROOT / ".antigravity-plugin" / "plugin.json").read_text(encoding="utf-8"))
+        claude = json.loads((REPO_ROOT / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+
+        self.assertEqual(portable["$schema"], "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json")
+        allowed_portable_keys = {
+            "$schema", "name", "version", "description", "author",
+            "homepage", "repository", "license", "keywords", "extensions",
+        }
+        self.assertTrue(set(portable).issubset(allowed_portable_keys))
+
+        for meta in (portable, antigravity, claude):
+            self.assertEqual(meta["name"], "dv-methodology-kit")
+            self.assertEqual(meta["version"], portable["version"])
+
+        for market_rel in (".agents/plugins/marketplace.json", ".claude-plugin/marketplace.json"):
+            market = json.loads((REPO_ROOT / market_rel).read_text(encoding="utf-8"))
+            self.assertEqual(market["name"], "dv-methodology-kit")
+            (entry,) = market["plugins"]
+            self.assertEqual(entry["name"], "dv-methodology-kit")
+            src = entry["source"]
+            self.assertEqual(src["path"] if isinstance(src, dict) else src, "./")
+
+    def test_opencode_and_doctor_cli(self) -> None:
+        script = REPO_ROOT / "scripts" / "dv_kit_plugin.py"
+        with tempfile.TemporaryDirectory() as td:
+            out = subprocess.check_output([sys.executable, str(script), "opencode"], cwd=td, text=True)
+            cfg = json.loads(out)
+            self.assertEqual(cfg["$schema"], "https://opencode.ai/config.json")
+            self.assertEqual(cfg["skills"], [str((REPO_ROOT / "skills").resolve())])
+            self.assertEqual(
+                cfg["instructions"],
+                [
+                    str((REPO_ROOT / "rules" / "AGENTS.md").resolve()),
+                    str((REPO_ROOT / "rules" / "performance.md").resolve()),
+                ],
+            )
+            self.assertEqual(list(Path(td).iterdir()), [])
+
+        doc_out = subprocess.check_output([sys.executable, str(script), "doctor"], text=True)
+        doc = json.loads(doc_out)
+        self.assertTrue(doc["ok"])
+        self.assertEqual(doc["skill_count"], 19)
 
     def test_xverif_is_owned_by_the_external_plugin(self) -> None:
         for name in ("mcp_config.json", "mcp.json", ".mcp.json"):
