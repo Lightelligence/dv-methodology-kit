@@ -1,0 +1,22 @@
+{
+  "mode": "PROJECT",
+  "slot_id": "",
+  "run_id": "",
+  "revisions": {
+    "rtl": "",
+    "tb": "",
+    "spec": "",
+    "plan": "",
+    "config": "",
+    "vip": ""
+  },
+  "configuration": "",
+  "platform": "",
+  "seed": 0,
+  "execution_status": "",
+  "exit_code": null,
+  "metrics": {},
+  "artifacts": [],
+  "scenario": "",
+  "plan_sha256": ""
+}

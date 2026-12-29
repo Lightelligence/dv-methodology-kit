@@ -1,0 +1,73 @@
+{
+  "mode": "DEMO",
+  "tb_revision": "demo-tb",
+  "reviewer": "DEMO-reviewer",
+  "review_record": "DEMO-only",
+  "checks": [
+    {
+      "id": "timestamp",
+      "status": "PASS",
+      "artifact": {
+        "path": "qualification-demo.txt",
+        "sha256": "c16fe483c5f8a1ccc32929a30098239726ff3620a376d5a405c3d11b05108ed2"
+      }
+    },
+    {
+      "id": "byte_count",
+      "status": "PASS",
+      "artifact": {
+        "path": "qualification-demo.txt",
+        "sha256": "c16fe483c5f8a1ccc32929a30098239726ff3620a376d5a405c3d11b05108ed2"
+      }
+    },
+    {
+      "id": "correlation",
+      "status": "PASS",
+      "artifact": {
+        "path": "qualification-demo.txt",
+        "sha256": "c16fe483c5f8a1ccc32929a30098239726ff3620a376d5a405c3d11b05108ed2"
+      }
+    },
+    {
+      "id": "statistics",
+      "status": "PASS",
+      "artifact": {
+        "path": "qualification-demo.txt",
+        "sha256": "c16fe483c5f8a1ccc32929a30098239726ff3620a376d5a405c3d11b05108ed2"
+      }
+    },
+    {
+      "id": "boundary",
+      "status": "PASS",
+      "artifact": {
+        "path": "qualification-demo.txt",
+        "sha256": "c16fe483c5f8a1ccc32929a30098239726ff3620a376d5a405c3d11b05108ed2"
+      }
+    },
+    {
+      "id": "negative",
+      "status": "PASS",
+      "artifact": {
+        "path": "qualification-demo.txt",
+        "sha256": "c16fe483c5f8a1ccc32929a30098239726ff3620a376d5a405c3d11b05108ed2"
+      }
+    },
+    {
+      "id": "invalid",
+      "status": "PASS",
+      "artifact": {
+        "path": "qualification-demo.txt",
+        "sha256": "c16fe483c5f8a1ccc32929a30098239726ff3620a376d5a405c3d11b05108ed2"
+      }
+    },
+    {
+      "id": "independent_crosscheck",
+      "status": "PASS",
+      "artifact": {
+        "path": "qualification-demo.txt",
+        "sha256": "c16fe483c5f8a1ccc32929a30098239726ff3620a376d5a405c3d11b05108ed2"
+      }
+    }
+  ],
+  "plan_sha256": "4f3f315a0aad63df1124679c0bfd61598f6e1b49971840b7630105a2125a3d9d"
+}

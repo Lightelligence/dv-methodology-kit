@@ -1,6 +1,6 @@
 # `dv-methodology-kit` — Native Antigravity ASIC DV Flow Plugin
 
-Phase 1–3 complete closed-loop ASIC DV plugin for Antigravity CLI (`agy`) on RHEL + LSF, architected with strict **Core vs. Adapter separation**:
+Version 0.5.0 adds [performance verification](#performance-verification) to the ASIC DV plugin for Antigravity CLI (`agy`) on RHEL + LSF. The plugin separates reusable workflows from project adapters.
 - **Core** (`rules/`, `skills/`, `checklists/`, `templates/`): Reusable across ASIC DV projects and compatible with both `agy` and Claude Code.
 - **Project Packs & Adapter** (`protocols/`, `adapters/xinanriver/`): Tailored for XinAnRiver (`env/digital_env.sh`, `bsub -q syn`, shared VCOMP `simmer`/Bazel, `xverif` Verdi NPI MCP, and project-specific PCIe/Ethernet/UCIe/AXI-NoC quirk cards).
 
@@ -8,12 +8,13 @@ Phase 1–3 complete closed-loop ASIC DV plugin for Antigravity CLI (`agy`) on R
 
 ```text
 dv-methodology-kit/
-├── plugin.json                         # Native agy plugin manifest (v0.4.0)
+├── plugin.json                         # Native agy plugin manifest (v0.5.0)
 ├── mcp_config.json                     # Standalone xverif MCP launcher (disabled by default when kit provides xverif)
 ├── hooks.json                          # SessionStart env snapshot + PreToolUse guardrails
 ├── rules/
-│   └── AGENTS.md                       # Layer 1: DV guardrails (Facts vs Hypotheses, no silent sim, no checker weakening)
-├── skills/                             # Layer 3: 15 Reusable Skills (6 Core + 5 DV Specialists + 4 Common Infra)
+│   ├── AGENTS.md                       # Layer 1: DV guardrails (Facts vs Hypotheses, no silent sim, no checker weakening)
+│   └── performance.md                  # Performance scope, qualification and release review
+├── skills/                             # Layer 3: 19 Skills (6 Core + 4 Performance + 5 DV Specialists + 4 Common Infra)
 │   ├── dv-triage-debug/                # Core 1: Single-case log + xverif FSDB waveform debug
 │   │   ├── SKILL.md
 │   │   ├── scripts/parse_vcs_log.py    # Stdlib Python3 VCS/UVM/UVMF/SVA first-error JSON extractor
@@ -33,6 +34,10 @@ dv-methodology-kit/
 │   ├── dv-coverage-closure/            # Core 6: URG/VDB coverage hole classification & `.el` exclusion audit
 │   │   ├── SKILL.md
 │   │   └── scripts/summarize_coverage.py
+│   ├── dv-perf-plan/                   # Audit paths and define mandatory execution slots
+│   ├── dv-perf-implement/              # Instrument and qualify measurements
+│   ├── dv-perf-review/                 # Independent evidence review
+│   ├── dv-perf-closure/                # Run the deterministic evidence gate
 │   ├── ral-csr-selfcheck/              # Specialist 1: RAL/CSR model self-check & frontdoor verification ladder
 │   ├── netlist-structural-check/       # Specialist 2: Read-only GLS/netlist reset-tree & polarity tracing
 │   ├── reset-release-settle-check/     # Specialist 3: GLS reset-release & stimulus-port timing race checks
@@ -43,7 +48,9 @@ dv-methodology-kit/
 │   ├── soc-lsp/                        # Infra 3: Verible SystemVerilog LSP navigation & diagnostics workflow
 │   └── jira-ticket/                    # Infra 4: Project-aware Jira issue filing via `atlassian-dc` MCP
 ├── checklists/                         # Layer 4: On-demand checklists (uvm, sva, scoreboard, dpi, rtl)
-├── templates/                          # Layer 4: Standard report templates (bug_report, evidence, triage_report, review_report, testplan)
+├── templates/                          # Layer 4: Standard report templates
+│   └── perf/                           # Plan, measurement, qualification, release and run records
+├── examples/perf/pilot/                # Synthetic inputs and expected evidence report
 ├── protocols/                          # Layer 4: On-demand project quirk cards (pcie, ethernet, ucie, axi_noc)
 ├── adapters/
 │   └── xinanriver/
@@ -56,7 +63,8 @@ dv-methodology-kit/
 ├── scripts/
 │   └── install.sh                      # Mount into any XinAnRiver checkout + local skill deduplication
 └── tests/
-    └── test_dv_methodology_kit.py           # Unit tests for all Layer 2 analyzers and RHEL/LSF hooks
+    ├── test_dv_methodology_kit.py      # Analyzer, plugin and RHEL/LSF hook tests
+    └── test_perf_gate.py               # Performance evidence gate tests
 ```
 
 ## Quick Mount (XinAnRiver)
@@ -95,6 +103,23 @@ Then start `agy` from inside the checkout after `source env/digital_env.sh`.
 ./adapters/xinanriver/run_dv_single.sh comp --bench sys_tb --dry-run
 ./adapters/xinanriver/run_dv_single.sh sim --bench sys_tb --test sys_sanity --seed 1 --waves --dry-run
 ```
+
+## Performance verification
+
+Start with the [performance policy](rules/performance.md) and [input guide](templates/perf/README.md).
+The four perf skills share the existing plugin mount. Keep approved inputs and actual
+regression evidence in the consuming project. This offline gate checks evidence
+readiness only. It cannot authorize release.
+
+Run the synthetic UCIe → Ethernet → SerDes example from the plugin root (Python 3.9+).
+
+~~~sh
+python3 skills/dv-perf-closure/scripts/gate.py --plan examples/perf/pilot/plan.json --release examples/perf/pilot/release.json --qualification examples/perf/pilot/qualification.json --evidence examples/perf/pilot/evidence --allow-demo
+~~~
+
+Expect exit 1 and BLOCKED. Two of four slots pass. Contention exceeds the illustrative
+P99 budget (192 ns vs 180 ns), and post-recovery has no run. Never use demo inputs
+or the demo flag for a project.
 
 ## Testing
 

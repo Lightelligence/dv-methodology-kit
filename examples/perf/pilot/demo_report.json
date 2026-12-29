@@ -1,0 +1,71 @@
+{
+  "mode": "DEMO",
+  "requirements": {
+    "PERF-001": {
+      "slots": 4,
+      "passed": 2,
+      "open_slots": [
+        "S03",
+        "S04"
+      ]
+    }
+  },
+  "evidence_gate": "BLOCKED",
+  "release_authorized": false,
+  "errors": [],
+  "counts": {
+    "PASS": 2,
+    "FAIL": 1,
+    "INVALID": 0,
+    "STALE": 0,
+    "NOT_RUN": 1
+  },
+  "results": [
+    {
+      "slot_id": "S01",
+      "requirement_id": "PERF-001",
+      "scenario": "baseline",
+      "owner": "IO-DV",
+      "run_ids": [
+        "DEMO-1"
+      ],
+      "status": "PASS",
+      "reasons": []
+    },
+    {
+      "slot_id": "S02",
+      "requirement_id": "PERF-001",
+      "scenario": "continuous",
+      "owner": "IO-DV",
+      "run_ids": [
+        "DEMO-2"
+      ],
+      "status": "PASS",
+      "reasons": []
+    },
+    {
+      "slot_id": "S03",
+      "requirement_id": "PERF-001",
+      "scenario": "contention",
+      "owner": "IO-DV",
+      "run_ids": [
+        "DEMO-3"
+      ],
+      "status": "FAIL",
+      "reasons": [
+        "p99_latency: 192 ns, expected max 180"
+      ]
+    },
+    {
+      "slot_id": "S04",
+      "requirement_id": "PERF-001",
+      "scenario": "post-recovery",
+      "owner": "IO-DV",
+      "run_ids": [],
+      "status": "NOT_RUN",
+      "reasons": [
+        "no execution record"
+      ]
+    }
+  ]
+}

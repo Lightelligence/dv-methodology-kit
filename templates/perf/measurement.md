@@ -1,0 +1,11 @@
+# Measurement contract — review before executing
+- Requirement / scenario / config / platform / owner / reviewer / source revision:
+- Metric, unit, target and comparison (max vs P99 vs mean; percentile algorithm):
+- Start and end boundaries; first/last beat/bit; timestamp resolution; clock ratios:
+- Data granularity and transaction correlation; retries, losses, unmatched and censored samples:
+- Offered load measurement vs DUT accepted load; generator calibration; backpressure:
+- Warm-up, observation window, drain, minimum duration and sample count; seed policy:
+- Data integrity checker, expected traffic and actual behavior coverage:
+- Qualification tests and independent reference / waveform / counter evidence:
+- Relevant RTL/TB/VIP/config revisions; artifacts and trusted producer:
+- Review record; change triggers; unresolved questions:

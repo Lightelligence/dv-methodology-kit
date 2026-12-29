@@ -35,7 +35,7 @@ Break each requirement into atomic, independently checkable VPs covering all rel
 - **Boundary**: min/max payload/MTU, burst-length limits (e.g., 32-beat / 1 KiB cap), address window edges, FIFO empty/full/wrap, counter overflow.
 - **Negative**: error injection, malformed transactions, illegal CSR access, timeout containment, ECC/FEC fault isolation.
 - **Reset / Recovery**: POR, domain/soft reset mid-traffic, post-reset clean recovery without stale state or hung credits.
-- **Concurrency / Perf**: multi-route overlap, shared arbiter contention, backpressure stress, QoS/throughput targets.
+- **Concurrency / Perf**: multi-route overlap, shared arbiter contention, backpressure stress, QoS/throughput targets. For quantitative targets, link the VP to a requirement in [dv-perf-plan](../dv-perf-plan/SKILL.md). Test registration alone does not establish measured performance.
 - **CSR / Register**: reset value, RW/RO/W1C/RW1S semantics, alias/reserved-bit handling (coordinate with `ral-csr-selfcheck` when applicable).
 
 ## Step 4: Enforce 3-Way Mapping per VP
