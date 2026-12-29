@@ -1,9 +1,14 @@
 {
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "dv-methodology-kit",
-  "displayName": "ASIC DV Flow (dv-methodology-kit)",
   "version": "0.6.0",
-  "description": "Closed-loop ASIC DV plugin (6 core lifecycle workflows + 4 performance workflows + 5 specialist DV skills + 4 common EDA/Bazel/LSP/Jira infra skills + Layer 4 checklists/templates/protocols) for Antigravity CLI on RHEL/LSF, with core/adapter separation.",
-  "logo": "assets/logo.svg",
+  "description": "Closed-loop ASIC DV workflow plugin: 6 core lifecycle skills, 4 performance verification skills, 5 DV specialists, 4 EDA/Bazel/LSP/Jira infra skills, checklists, templates, and protocol cards.",
+  "author": {
+    "name": "Lightelligence"
+  },
+  "homepage": "https://github.com/Lightelligence/dv-methodology-kit",
+  "repository": "https://github.com/Lightelligence/dv-methodology-kit",
+  "license": "MIT",
   "keywords": [
     "asic",
     "dv",

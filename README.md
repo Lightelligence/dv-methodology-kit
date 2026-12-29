@@ -1,16 +1,20 @@
-# `dv-methodology-kit` — Native Antigravity ASIC DV Flow Plugin
+# `dv-methodology-kit` — Multi-Client ASIC DV Flow Plugin
 
-Version 0.6.0 uses the standalone [xverif plugin](https://github.com/Lightelligence/xverif) for waveform, design and coverage database queries. Planning, log analysis, URG text summaries and the offline [performance gate](#performance-verification) work independently.
-- **Core** (`rules/`, `skills/`, `checklists/`, `templates/`): Reusable across ASIC DV projects and compatible with both `agy` and Claude Code.
+Version 0.6.0 ships as a portable multi-client plugin compatible with **Codex**, **Claude Code**, **Antigravity CLI**, and **OpenCode v2**, distributed through the unified [Lightelligence Plugin Marketplace](https://github.com/Lightelligence/plugins) alongside the standalone [xverif plugin](https://github.com/Lightelligence/xverif) for waveform, design and coverage database queries. Planning, log analysis, URG text summaries and the offline [performance gate](#performance-verification) work independently.
+- **Core** (`rules/`, `skills/`, `checklists/`, `templates/`): Reusable across ASIC DV projects and compatible with Codex, Claude Code, `agy`, and OpenCode.
 - **Project Packs & Adapter** (`protocols/`, `adapters/xinanriver/`): Tailored for XinAnRiver (`env/digital_env.sh`, `bsub -q syn`, shared VCOMP `simmer`/Bazel and project-specific PCIe/Ethernet/UCIe/AXI-NoC quirk cards).
 
 ## Layout
 
 ```text
 dv-methodology-kit/
-├── plugin.json                         # Native agy plugin manifest (v0.6.0)
+├── plugin.json                         # Portable Agent Plugins 1.0.0 manifest (Codex / cross-client)
+├── .antigravity-plugin/plugin.json     # Native Antigravity v1 manifest (displayName, logo, suggestedPrompts)
+├── .claude-plugin/plugin.json          # Native Claude Code plugin manifest
+├── .agents/plugins/marketplace.json    # Standalone Codex marketplace manifest
+├── .claude-plugin/marketplace.json     # Standalone Claude Code marketplace manifest
 ├── integrations/xverif.md              # External plugin for FSDB, design and VDB queries
-├── hooks.json                          # SessionStart env snapshot + PreToolUse guardrails
+├── hooks.json                          # Antigravity SessionStart env snapshot + PreToolUse guardrails
 ├── rules/
 │   ├── AGENTS.md                       # Layer 1: DV guardrails (Facts vs Hypotheses, no silent sim, no checker weakening)
 │   └── performance.md                  # Performance scope, qualification and release review
@@ -60,11 +64,50 @@ dv-methodology-kit/
 │       ├── session_env_check.py        # SessionStart hook
 │       └── pretool_guard.py            # PreToolUse guardrail hook
 ├── scripts/
+│   ├── dv_kit_plugin.py                # OpenCode v2 config emitter & plugin doctor
 │   └── install.sh                      # Mount into any XinAnRiver checkout + local skill deduplication
 └── tests/
     ├── test_dv_methodology_kit.py      # Analyzer, plugin and RHEL/LSF hook tests
     ├── test_install.py                 # Linux plugin isolation and remount tests
     └── test_perf_gate.py               # Performance evidence gate tests
+```
+
+## Multi-Client Installation (Unified Lightelligence Marketplace)
+
+Install `dv-methodology-kit` (and optionally `xverif`) from the unified [Lightelligence Plugin Marketplace](https://github.com/Lightelligence/plugins):
+
+### Codex
+
+```bash
+codex plugin marketplace add Lightelligence/plugins
+codex plugin add dv-methodology-kit@lightelligence
+codex plugin add xverif@lightelligence
+```
+
+### Claude Code
+
+```text
+/plugin marketplace add Lightelligence/plugins
+/plugin install dv-methodology-kit@lightelligence
+/plugin install xverif@lightelligence
+```
+
+### Antigravity CLI
+
+```bash
+agy plugin install https://github.com/Lightelligence/dv-methodology-kit
+agy plugin install https://github.com/Lightelligence/xverif
+```
+
+### OpenCode v2
+
+Use the unified marketplace script in `Lightelligence/plugins` to generate a combined `opencode.json` for both plugins, or emit a standalone config from a local checkout:
+
+```bash
+mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/dv-methodology-kit"
+export OPENCODE_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/dv-methodology-kit/opencode.json"
+python3 scripts/dv_kit_plugin.py opencode > "$OPENCODE_CONFIG"
+opencode
 ```
 
 ## Quick Mount (XinAnRiver)
