@@ -13,7 +13,7 @@ These rules apply whenever `dv-methodology-kit` is active. They complement proje
 
 ## 3. RHEL / LSF Execution & Shared VCOMP Safety
 - Never invoke license-consuming EDA tools (`vcs`, `vlogan`, `vhdlan`, `simv`, `verdi`, `urg`, `vcf`, `jaspergold`, `dc_shell`, `spyglass`) directly on a login host.
-- EDA licenses are visible only on LSF queue `syn`. Use registered MCP (`soc-build-bazel` / `xverif`) or the controlled adapter wrapper `adapters/xinanriver/run_dv_single.sh` (which runs under `bsub -q syn`).
+- EDA licenses are visible only on LSF queue `syn`. Use `soc-build-bazel` or the controlled adapter wrapper `adapters/xinanriver/run_dv_single.sh` for builds and simulations. For database queries use the [standalone xverif plugin](../integrations/xverif.md) only after confirming LSF placement on `syn`. A registered server alone does not establish placement.
 - Never fork the shared `<bench>__<SIM>_VCOMP` database with `--dir-suffix`, and never recompile or delete VCOMP while a simulation on that bench is queued or running.
 - Keep VDB, cache, and report paths on shared storage (never login-host `/tmp` for LSF compute jobs).
 

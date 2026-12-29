@@ -152,7 +152,8 @@ def _check_command(cmdline: str) -> tuple[str, str | None]:
             return (
                 "deny",
                 f"[dv-methodology-kit] Blocked bare `{exe}` on login host. "
-                "Use registered MCP (`soc-build-bazel` / `xverif`) or `adapters/xinanriver/run_dv_single.sh` under `bsub -q syn`.",
+                "Use soc-build-bazel or run_dv_single.sh for builds and simulations. "
+                "Use the xverif plugin for database queries with LSF queue syn.",
             )
 
         # Check bare Bazel EDA targets (lint_test, tb_test, coverage, --config=vcs)

@@ -1,15 +1,15 @@
 # `dv-methodology-kit` — Native Antigravity ASIC DV Flow Plugin
 
-Version 0.5.0 adds [performance verification](#performance-verification) to the ASIC DV plugin for Antigravity CLI (`agy`) on RHEL + LSF. The plugin separates reusable workflows from project adapters.
+Version 0.6.0 uses the standalone [xverif plugin](https://github.com/Lightelligence/xverif) for waveform, design and coverage database queries. Planning, log analysis, URG text summaries and the offline [performance gate](#performance-verification) work independently.
 - **Core** (`rules/`, `skills/`, `checklists/`, `templates/`): Reusable across ASIC DV projects and compatible with both `agy` and Claude Code.
-- **Project Packs & Adapter** (`protocols/`, `adapters/xinanriver/`): Tailored for XinAnRiver (`env/digital_env.sh`, `bsub -q syn`, shared VCOMP `simmer`/Bazel, `xverif` Verdi NPI MCP, and project-specific PCIe/Ethernet/UCIe/AXI-NoC quirk cards).
+- **Project Packs & Adapter** (`protocols/`, `adapters/xinanriver/`): Tailored for XinAnRiver (`env/digital_env.sh`, `bsub -q syn`, shared VCOMP `simmer`/Bazel and project-specific PCIe/Ethernet/UCIe/AXI-NoC quirk cards).
 
 ## Layout
 
 ```text
 dv-methodology-kit/
-├── plugin.json                         # Native agy plugin manifest (v0.5.0)
-├── mcp_config.json                     # Standalone xverif MCP launcher (disabled by default when kit provides xverif)
+├── plugin.json                         # Native agy plugin manifest (v0.6.0)
+├── integrations/xverif.md              # External plugin for FSDB, design and VDB queries
 ├── hooks.json                          # SessionStart env snapshot + PreToolUse guardrails
 ├── rules/
 │   ├── AGENTS.md                       # Layer 1: DV guardrails (Facts vs Hypotheses, no silent sim, no checker weakening)
@@ -54,9 +54,8 @@ dv-methodology-kit/
 ├── protocols/                          # Layer 4: On-demand project quirk cards (pcie, ethernet, ucie, axi_noc)
 ├── adapters/
 │   └── xinanriver/
-│       ├── profile.json                # Project LSF/VCS/VCOMP/Bazel/Jira/xverif params & overlapping kit skills
+│       ├── profile.json                # Project LSF/VCS/VCOMP/Bazel/Jira params & overlapping kit skills
 │       ├── references/ucie_hierarchy_map.md
-│       ├── xverif_mcp.sh               # Env-safe xverif MCP wrapper
 │       ├── run_dv_single.sh            # Controlled bsub -q syn single-case comp/sim/lint/flist wrapper
 │       ├── session_env_check.py        # SessionStart hook
 │       └── pretool_guard.py            # PreToolUse guardrail hook
@@ -64,6 +63,7 @@ dv-methodology-kit/
 │   └── install.sh                      # Mount into any XinAnRiver checkout + local skill deduplication
 └── tests/
     ├── test_dv_methodology_kit.py      # Analyzer, plugin and RHEL/LSF hook tests
+    ├── test_install.py                 # Linux plugin isolation and remount tests
     └── test_perf_gate.py               # Performance evidence gate tests
 ```
 
@@ -73,7 +73,19 @@ dv-methodology-kit/
 ./scripts/install.sh --target /nfs/workspace/XinAnRiver/lwang/x3
 ```
 
-Then start `agy` from inside the checkout after `source env/digital_env.sh`.
+For database queries, follow the [xverif installation guide](https://github.com/Lightelligence/xverif/blob/master/doc/plugin.md) once per host. The kit does not install or register a second server.
+
+```bash
+agy plugin install https://github.com/Lightelligence/xverif
+```
+
+Start `agy` inside the project after sourcing `env/digital_env.sh`. Before opening
+licensed sessions, verify the plugin uses the project's LSF backend and queue.
+See [integration and migration](integrations/xverif.md) for the required checks.
+
+Upgrading from 0.5.0? Remove the old `--no-xverif-skill-dedup` argument.
+Mounting or unmounting this kit leaves existing xverif registrations and
+skill links untouched.
 
 ## Deterministic Analyzer Examples (Layer 2)
 

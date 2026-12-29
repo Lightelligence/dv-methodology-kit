@@ -1,7 +1,7 @@
 {
   "name": "dv-methodology-kit",
   "displayName": "ASIC DV Flow (dv-methodology-kit)",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Closed-loop ASIC DV plugin (6 core lifecycle workflows + 4 performance workflows + 5 specialist DV skills + 4 common EDA/Bazel/LSP/Jira infra skills + Layer 4 checklists/templates/protocols) for Antigravity CLI on RHEL/LSF, with core/adapter separation.",
   "logo": "assets/logo.svg",
   "keywords": [
