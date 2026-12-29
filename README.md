@@ -1,6 +1,6 @@
 # `dv-methodology-kit` — Multi-Client ASIC DV Flow Plugin
 
-Version 0.6.0 ships as a portable multi-client plugin compatible with **Codex**, **Claude Code**, **Antigravity CLI**, and **OpenCode v2**, distributed through the unified [Lightelligence Plugin Marketplace](https://github.com/Lightelligence/plugins) alongside the standalone [xverif plugin](https://github.com/Lightelligence/xverif) for waveform, design and coverage database queries. Planning, log analysis, URG text summaries and the offline [performance gate](#performance-verification) work independently.
+Version 0.6.0 ships as a portable multi-client plugin compatible with **Codex**, **Claude Code**, **Antigravity CLI**, and **OpenCode v2**, distributed through the unified [Lightelligence Plugin Marketplace](https://github.com/Lightelligence/dv-plugins) alongside the standalone [xverif plugin](https://github.com/Lightelligence/xverif) for waveform, design and coverage database queries. Planning, log analysis, URG text summaries and the offline [performance gate](#performance-verification) work independently.
 - **Core** (`rules/`, `skills/`, `checklists/`, `templates/`): Reusable across ASIC DV projects and compatible with Codex, Claude Code, `agy`, and OpenCode.
 - **Project Packs & Adapter** (`protocols/`, `adapters/xinanriver/`): Tailored for XinAnRiver (`env/digital_env.sh`, `bsub -q syn`, shared VCOMP `simmer`/Bazel and project-specific PCIe/Ethernet/UCIe/AXI-NoC quirk cards).
 
@@ -74,12 +74,12 @@ dv-methodology-kit/
 
 ## Multi-Client Installation (Unified Lightelligence Marketplace)
 
-Install `dv-methodology-kit` (and optionally `xverif`) from the unified [Lightelligence Plugin Marketplace](https://github.com/Lightelligence/plugins):
+Install `dv-methodology-kit` (and optionally `xverif`) from the unified [Lightelligence Plugin Marketplace](https://github.com/Lightelligence/dv-plugins):
 
 ### Codex
 
 ```bash
-codex plugin marketplace add Lightelligence/plugins
+codex plugin marketplace add Lightelligence/dv-plugins
 codex plugin add dv-methodology-kit@lightelligence
 codex plugin add xverif@lightelligence
 ```
@@ -87,7 +87,7 @@ codex plugin add xverif@lightelligence
 ### Claude Code
 
 ```text
-/plugin marketplace add Lightelligence/plugins
+/plugin marketplace add Lightelligence/dv-plugins
 /plugin install dv-methodology-kit@lightelligence
 /plugin install xverif@lightelligence
 ```
@@ -101,7 +101,7 @@ agy plugin install https://github.com/Lightelligence/xverif
 
 ### OpenCode v2
 
-Use the unified marketplace script in `Lightelligence/plugins` to generate a combined `opencode.json` for both plugins, or emit a standalone config from a local checkout:
+Use the unified marketplace script in `Lightelligence/dv-plugins` to generate a combined `opencode.json` for both plugins, or emit a standalone config from a local checkout:
 
 ```bash
 mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/dv-methodology-kit"
