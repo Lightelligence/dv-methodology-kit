@@ -39,7 +39,7 @@ description: >
      - **force/release 时序**：避开 DUT 采样沿和 reset 释放点；严禁 force 被网表折叠的内部 reset 网络（易产生 X）。
      - **同 timestamp 判据**：任意两个关键事件（reset release、时钟沿、片选沿、数据变化、VIP drive）落在同一仿真时间戳即视为可疑，必须用更高精度或波形确认先后。
 4. **用波形 (`xverif`) 精确量取边沿差值**：
-   - 用 `xverif` `value.at` / `signal.changes` 量出 `rstn` 上升沿 → 控制沿 → 时钟首沿 → 数据沿 → 结束沿的精确时间差，并与日志交叉印证。
+   - 按 [xverif 插件接入说明](../../integrations/xverif.md)核实会话，用 `value.at` / `signal.changes` 量出 `rstn` 上升沿 → 控制沿 → 时钟首沿 → 数据沿 → 结束沿的精确时间差，并与日志交叉印证。
    - 同步扫描日志中的时序/SDF 违例（`Timing violation`、`$setuphold`、glitch）。
 5. **列出 RTL vs gatesim 的全部差异项**：
    - 复位保持周期（如 gatesim 压缩 vs RTL 随机）、PLL 锁定等待是否被跳过、时钟源（bypass/ref_clk vs PLL div）、`--xprop`、网表复位极性或 scan-mux。

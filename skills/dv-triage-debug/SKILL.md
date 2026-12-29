@@ -46,9 +46,9 @@ Inspect only the relevant slices around the failing checker, assertion, scoreboa
 
 ## Step 4: Targeted FSDB Backtrace via `xverif` (`xdebug`)
 When logs and source alone cannot prove root cause, read [waveform-playbook.md](./references/waveform-playbook.md) and trace backward to **First Divergence**:
-- Use `xverif` MCP (`xverif_debug_session_open` → `xverif_debug_query` → `xverif_debug_session_close`) against the exact FSDB and daidir/kdb.
+- Follow the [xverif plugin workflow](../../integrations/xverif.md) with the exact FSDB and matching design database. If unavailable, identify the missing evidence and continue log and source analysis.
 - Query only the bounded time window and small signal set; step backward from checker/monitor boundary → interface handshake → producer FSM/FIFO/CSR until you locate the **earliest cycle where observed behavior diverges from spec**.
-- Never dump full-hierarchy signal lists or unconstrained time ranges. Always close sessions (or run `xverif_debug_session_doctor` / `xverif_debug_session_gc` on errors).
+- Never dump full-hierarchy signal lists or unconstrained time ranges. Close only the session opened for this analysis, including on errors.
 
 ## Step 5: Root-Cause Classification & Evidence Check
 Read [root-cause-rubric.md](./references/root-cause-rubric.md) and format the final report using [templates/bug_report.md](../../templates/bug_report.md). Classify the confirmed failure strictly as one of:

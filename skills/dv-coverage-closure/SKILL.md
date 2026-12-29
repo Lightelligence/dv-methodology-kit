@@ -32,10 +32,10 @@ Optional filters:
 
 ### Path B: Live VDB Inspection via `xverif` (`xcov`) MCP
 When you need exact uncovered lines, branches, FSM arcs, or covergroup bins inside a `.vdb` (without running bare `urg`):
-1. Open a bounded session with `kit_xverif` (`xverif_cov_session_open` pointing at the merged `.vdb`, default `ucapi` backend or explicit `urg`).
+1. Follow the [xverif plugin checks](../../integrations/xverif.md). Use `xverif_cov_session_open` with a unique name and the verified merged `vdb` path. If unavailable, report the gap. Path A can still summarize existing reports.
 2. Inspect available actions via `xverif_cov_list_actions` / `xverif_cov_get_schema`.
 3. Run targeted queries (`xverif_cov_query`) scoped to the top low-scoring module/instance/covergroup from Step 1.
-4. Always close the session (`xverif_cov_session_close`) when done.
+4. Keep this inspection read-only. Close the exact session with `xverif_cov_session_close` even on errors. Never discard pending exclusion reasons.
 
 ## Step 2: Check Scope & Exclusion Hygiene Before Analyzing Holes
 1. Verify `-cm_hier` scope (e.g., `hw/dv/project_benches/sys/tb/coverage/coverage_top.cfg`) so vendor IP subtrees intentionally excluded from scope are not misreported as missing DUT closure.

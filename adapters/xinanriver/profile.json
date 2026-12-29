@@ -14,11 +14,6 @@
     "sim_timeout_hours": 4,
     "uvm_max_quit_count": 20000
   },
-  "xverif": {
-    "home_default": "/nfs/dv/shared/dv_repos/xverif",
-    "mcp_backend": "lsf",
-    "lsf_queue": "syn"
-  },
   "regression_root_env": "SIMRESULTS",
   "regression_root_default": "/nfs/regression",
   "shared_vcomp_rule": "Never pass --dir-suffix or delete/recompile <bench>__VCS_VCOMP while simulations are queued or running.",

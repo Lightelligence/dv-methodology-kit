@@ -3,7 +3,7 @@ name: wave-inspector
 description: >-
   Independent read-only waveform inspection agent (verifier) for verifying
   whether a completed simulation FSDB/SHM truly satisfies a testpoint's intent
-  (catching false passes) using native xverif MCP. Trigger on phrases like
+  (catching false passes) using the standalone xverif plugin. Trigger on phrases like
   '执行波形检查', '波形检查 <case>', '对 <case> 执行 verifier', '启动 verifier',
   '再跑一轮 verifier', '红队复核', or 'false-pass waveform audit'.
 ---
@@ -40,10 +40,10 @@ description: >-
 
 ## 3. `xverif` MCP 查证与批量预算纪律
 
-- 统一使用已注册的 **`xverif` MCP**（严禁登录节点裸跑 Verdi/NPI）。
-- **批量打包、控制轮次**：同轮合并 `scope.list`、`value.at`（多信号 × 多时间点）与窄窗 `signal.changes`（优先 `mode=summary`），常规 case 目标 **1–3 轮**（硬上限 4 轮），严禁单信号发单次请求。
+- 通过[独立 xverif 插件](../../integrations/xverif.md)发现 MCP 工具，核实 LSF 队列和文件格式支持后再打开会话。工具缺失、格式不支持或无法确认执行环境时，返回 `TOOL_OR_INPUT_BLOCKED`。禁止在登录节点裸跑 Verdi/NPI。
+- **批量打包、控制轮次**：用 `scope.list` 定位叶节点，用 `list.load` 和 `value.at` 按组采样。窄窗 `signal.changes` 的 `summary` 只用于定位，具体边沿与先后关系须查 `timeline`，常规 case 目标 **1–3 轮**（硬上限 4 轮），严禁单信号发单次请求。
 - 所有时间显式带单位（`ps`/`ns`/`us`/`ms`）；遇到 `SIGNAL_NOT_LEAF` 直接按返回的叶节点提示补查。
-- 查证结束后关闭打开的 `xverif` debug session。
+- 通过 `xverif_debug_session_close` 关闭本次打开的会话，失败路径也要执行。
 
 ## 4. 四步证伪审查法
 

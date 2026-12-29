@@ -1,3 +1,8 @@
+---
+trigger: model_decision
+description: Apply when planning, implementing or reviewing performance measurements, checking waveform evidence, or evaluating performance closure.
+---
+
 # Performance verification policy
 
 Apply these rules to performance work alongside [the DV guardrails](AGENTS.md).
@@ -21,7 +26,8 @@ reviewed baseline. Keep earlier failures visible.
 DV owns monitor and checker qualification against the reviewed plan and TB version.
 Test known intervals and byte counts, event matching, statistics, filtering, boundary
 values and missing samples. Inject failures and invalid workloads. Cross-check actual
-behavior against an independent counter, monitor or waveform. Record raw evidence.
+behavior against an independent counter, monitor or waveform. For FSDB evidence,
+follow the [xverif plugin checks](../integrations/xverif.md). Record raw evidence.
 Implementation and independent review remain separate responsibilities.
 
 ## Q3 — Account for every required run

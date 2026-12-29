@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Antigravity SessionStart hook for dv-methodology-kit (RHEL / XinAnRiver).
 
-Checks VCS_HOME, VERDI_HOME, XVERIF_HOME, LSF (bsub), simmer, and SIMRESULTS,
+Checks VCS_HOME, VERDI_HOME, LSF (bsub), simmer, and SIMRESULTS,
 then injects a compact one-block environment snapshot into the session.
 Pure Python 3 stdlib only; always emits valid protojson and exits 0.
 """
@@ -37,8 +37,6 @@ def main() -> int:
 
     vcs = _short_ver(os.environ.get("VCS_HOME"))
     verdi = _short_ver(os.environ.get("VERDI_HOME"))
-    xverif = os.environ.get("XVERIF_HOME") or "/nfs/dv/shared/dv_repos/xverif"
-    xverif_ok = Path(xverif).is_dir()
     bsub_ok = shutil.which("bsub") is not None
     simresults = os.environ.get("SIMRESULTS") or "/nfs/regression"
     has_digital_env = (ws_root / "env" / "digital_env.sh").is_file()
@@ -51,12 +49,10 @@ def main() -> int:
         warnings.append("VERDI_HOME unset")
     if not bsub_ok:
         warnings.append("bsub not on PATH")
-    if not xverif_ok:
-        warnings.append(f"XVERIF_HOME missing ({xverif})")
 
     lines = [
         "[dv-methodology-kit env snapshot]",
-        f"EDA: VCS={vcs} | Verdi={verdi} | xverif={'ok' if xverif_ok else 'MISSING'} | bsub={'ok' if bsub_ok else 'MISSING'} | SIMRESULTS={simresults}",
+        f"EDA: VCS={vcs} | Verdi={verdi} | bsub={'ok' if bsub_ok else 'MISSING'} | SIMRESULTS={simresults}",
         f"Project: digital_env.sh={'present' if has_digital_env else 'absent'} | last_simmer_results={'present' if simmer_results.is_file() else 'none'} | queue=syn",
     ]
     if warnings:

@@ -23,7 +23,7 @@ source env/digital_env.sh
 
 What this typically sets up:
 - `PROJ_DIR` (verify `echo "$PROJ_DIR"` matches `git rev-parse --show-toplevel`)
-- Python >= 3.7 runtime (e.g., conda env) and EDA module paths (`VCS_HOME`, `VERDI_HOME`, `XVERIF_HOME`, `SIMRESULTS`)
+- Python >= 3.7 runtime (e.g., conda env) and EDA module paths (`VCS_HOME`, `VERDI_HOME`, `SIMRESULTS`)
 - Required EDA tool modules — no separate manual `module load` needed once sourced
 
 ## Step 2: License-Consuming Tools Always Run Under LSF `syn`
@@ -42,4 +42,4 @@ EDA licenses are visible only on the licensed compute queue (default `syn`; chec
 ### Mandatory LSF & Storage Rules
 1. **No login-host `/tmp` for LSF jobs**: compute nodes cannot see login-host `/tmp`. Keep VDBs, work dirs, caches, and reports on shared NFS storage with absolute paths.
 2. **Shared VCOMP safety**: never pass `--dir-suffix` to fork `<bench>__VCS_VCOMP` or delete/recompile VCOMP while simulations are queued or running.
-3. **Project MCP & Check-Menu policy still applies**: this skill covers shell mechanics only. When registered MCP servers (`soc-build-bazel`, `xverif`) are active, route builds, simulations, and waveform queries through MCP (which already wraps `bsub -q syn` — do not double-wrap `bsub`). Never launch simulation, regression, coverage, synthesis, or CDC without explicit engineer selection.
+3. **Project MCP & Check-Menu policy still applies**: this skill covers shell mechanics only. Route builds and simulations through the configured project tools. For waveform and VDB queries follow the [xverif plugin checks](../../integrations/xverif.md). Verify LSF placement and avoid double submission. Never launch simulation, regression, coverage, synthesis, or CDC without explicit engineer selection.

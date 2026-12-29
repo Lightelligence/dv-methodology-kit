@@ -209,6 +209,7 @@ class TestSessionStartHook(unittest.TestCase):
         )
         data = json.loads(proc.stdout)
         self.assertIn("injectSteps", data)
+        self.assertNotIn("xverif", proc.stdout.lower())
         self.assertTrue(data["injectSteps"][0]["systemMessage"]["systemMessage"].startswith("[dv-methodology-kit env snapshot]"))
 
 
@@ -499,20 +500,24 @@ class TestSummarizeCoverage(unittest.TestCase):
 
 
 class TestPluginManifests(unittest.TestCase):
-    def test_plugin_and_mcp_manifests_follow_antigravity_strict_rules(self) -> None:
+    def test_plugin_manifest_follows_antigravity_strict_rules(self) -> None:
         manifest = json.loads((REPO_ROOT / "plugin.json").read_text(encoding="utf-8"))
         self.assertRegex(manifest["name"], r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
         logo_rel = manifest.get("logo")
         self.assertTrue(logo_rel and (REPO_ROOT / logo_rel).is_file())
 
-        mcp_text = (REPO_ROOT / "mcp_config.json").read_text(encoding="utf-8")
-        mcp = json.loads(mcp_text)
-        self.assertNotIn("$PLUGIN_ROOT", mcp_text)
-        self.assertEqual(mcp["mcpServers"]["xverif"]["command"], "bash")
-        self.assertEqual(
-            mcp["mcpServers"]["xverif"]["args"],
-            ["${PLUGIN_ROOT}/adapters/xinanriver/xverif_mcp.sh"],
-        )
+    def test_xverif_is_owned_by_the_external_plugin(self) -> None:
+        for name in ("mcp_config.json", "mcp.json", ".mcp.json"):
+            config = REPO_ROOT / name
+            if config.exists():
+                servers = json.loads(config.read_text(encoding="utf-8"))["mcpServers"]
+                self.assertNotIn("xverif", servers)
+        adapter = REPO_ROOT / "adapters" / "xinanriver"
+        self.assertFalse((adapter / "xverif_mcp.sh").exists())
+        profile = json.loads((adapter / "profile.json").read_text(encoding="utf-8"))
+        self.assertNotIn("xverif", profile)
+        external = {"xverif", "x-npi", "xsimdebug", "xverif-admin", "xwiki"}
+        self.assertTrue(external.isdisjoint(profile["overlapping_kit_skills"]))
 
     def test_skill_inventory(self) -> None:
         expected_skills = {
