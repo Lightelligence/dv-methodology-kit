@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Deterministic VCS / UVM / UVMF / SVA / LSF simulation log parser.
+"""Deterministic VCS / UVM-1.2 / UVMF / SVA / GLS / LSF simulation log parser.
 
 Extracts first causal error, stage classification, simulation timestamp, seed,
-UVM/UVMF/SVA hierarchy, FSDB/compile/rerun hints, sibling .pass/.err markers,
-and cascading error counts into compact JSON (<2 KB typical) so the agent never
-dumps huge raw logs into context.
+UVM/UVMF/SVA hierarchy, FSDB & daidir paths, sibling .pass/.err markers,
+cascading error counts, specialist routing hints, and strict anti-fake-pass
+checks (`SUSPECT_PASS`) into compact JSON so the agent never dumps huge raw
+logs into context.
 
-Pure Python 3 standard library only (RHEL 7/8 compatible).
+Pure Python 3 standard library only (VCS-focused).
 """
 
 from __future__ import annotations
@@ -32,9 +33,13 @@ ENV_PATTERNS = [
     (re.compile(r"command not found|No such file or directory.*(vcs|simv|verdi|simmer)", re.I), "env_missing_tool"),
 ]
 
+DPI_CRASH_RE = re.compile(
+    r"(?:\bSIGSEGV\b|\bSIGABRT\b|\*\*\*\s*stack smashing detected\s*\*\*\*|"
+    r"^[A-Za-z0-9_./-]+:\s*[^:\n]+\.(?:c|cc|cpp|h|hpp):\d+:\s*.*Assertion\s+`[^']+'\s+failed)",
+)
+
 COMPILE_PATTERNS = [
     re.compile(r"^Error-\[([^\]]+)\]\s*(.*)"),
-    re.compile(r"^\*\* Error(?:\s*\([^)]+\))?:\s*(.*)"),
     re.compile(r"^Syntax error\b(.*)", re.I),
 ]
 
@@ -44,11 +49,9 @@ UVM_ERROR_RE = re.compile(
 UVM_SIMPLE_RE = re.compile(
     r"^(UVM_ERROR|UVM_FATAL)\s+@\s*([0-9eE.+_-]+(?:\s*[fpnum]?s)?)\s*:\s*(.*)"
 )
-# XinAnRiver / UVMF custom report server format:
+# UVMF / custom report server format:
 #   %E-(file.svh: 123)[hier.path]{ 823456.789} message
 #   %E-(+file.svh:_708)[top_level_sequence____]{_887001.304} message
-#   %F-(+file.svh:*708)[top_level_sequence****]{*887001.304} message
-#   %E- VCS timeout wave flush failed: ...
 CUSTOM_UVM_STRUCTURED_RE = re.compile(
     r"^%([EFW])-\([\s_*]*([^:)]*?)[\s_*]*:[\s_*]*(\d+)[\s_*]*\)\[([^\]]*)\]\{[\s_*]*([^}]+?)[\s_*]*\}\s*(.*)"
 )
@@ -58,12 +61,19 @@ SVA_FAIL_RE = re.compile(
     r'^(?:Error:\s+)?"([^"]+)",\s*(\d+):\s*([^\s:]+).*?(?:at time|started at|failed at)\s*([0-9eE.+_-]+(?:\s*[fpnum]?s)?)(.*)',
     re.I,
 )
+SV_STANDALONE_ERR_RE = re.compile(
+    r'^(Error|Fatal):\s*"([^"]+)",\s*(\d+):\s*(.*)'
+)
 SVA_ALT_RE = re.compile(
-    r"^(?:\*\*\s*)?(?:Error|Fatal):\s*(?:Assertion|SVA)\s+(.*)|SVA_CHECKER_ERROR\b(.*)|Assertion FAILURE\b(.*)|: Assertion .* failed\.|\*W,ASRTST .*has failed",
+    r"^(?:Error|Fatal):\s*(?:Assertion|SVA)\s+(.*)|SVA_CHECKER_ERROR\b(.*)|Assertion FAILURE\b(.*)|: Assertion .* failed\.",
     re.I,
 )
 RAL_ALIAS_RE = re.compile(
     r"UVM_WARNING .*uvm_reg_map.*RegModel.*In map .*(?:overlaps with address|overlaps existing memory|maps to same address)",
+    re.I,
+)
+GLS_TIMING_RE = re.compile(
+    r"(?:Warning-\[TCHK[^\]]*\]|\bTiming violation\b|\$(?:setuphold|setup|hold|recovery|removal|width|recrem)\b.*violation)",
     re.I,
 )
 SOLVER_OR_MEM_ERR_RE = re.compile(r"\b(?:Solver failed|VIRL_MEM_ERR|ERROR\.\.FAILURE|FATAL\.\.FAILURE)\b")
@@ -71,6 +81,20 @@ TIMEOUT_RE = re.compile(
     r"(PH_TIMEOUT|TEST_TIMEOUT|watchdog.*timeout|simulation timed out|reached max.*time|timeout after|SIMMER_VCS_TIMEOUT)",
     re.I,
 )
+
+# Anti-fake-pass detectors
+ZERO_TIME_RE = re.compile(r"^\s*0+(?:\.0+)?\s*(?:fs|ps|ns|us|ms|s)?\s*$", re.I)
+ZERO_CHECKED_RE = re.compile(
+    r"(?:\b0\s+(?:transactions?|packets?|frames?|transfers?|items?|beats?)\s+(?:checked|compared|received|verified)\b|"
+    r"\b(?:checked|compared|total_checked|scb_checked|rx_checked)\s*[:=]\s*0\b(?!\d))",
+    re.I,
+)
+ASSERT_DISABLED_RE = re.compile(
+    r"(?:-assert\s+disable\b|\$assertoff\b|\bSVA_DISABLE\b|\bdemot(?:ed|ing)\s+UVM_(?:ERROR|FATAL)\b|"
+    r"\bUVM_ERROR\s+demoted\b|\bUVM_FATAL\s+demoted\b)",
+    re.I,
+)
+
 UVM_REPORT_COUNT_RE = re.compile(r"^(UVM_INFO|UVM_WARNING|UVM_ERROR|UVM_FATAL)\s*:\s*(\d+)\s*$")
 TEST_NAME_RE = re.compile(r"\+UVM_TESTNAME=([^\s'\"+]+)")
 UVMF_SEQ_RE = re.compile(r"\+UVMF_TOP_LEVEL_SEQUENCE=([^\s'\"+]+)")
@@ -79,6 +103,7 @@ SEED_RE = re.compile(
     re.I,
 )
 FSDB_RE = re.compile(r"(?:FSDB|fsdbDumpfile)[^\n]*?([/\w.\-]+\.fsdb)", re.I)
+DAIDIR_RE = re.compile(r"([/\w.\-]+\.daidir)\b")
 TIME_FALLBACK_RE = re.compile(r"@\s*([0-9]+(?:\.[0-9]+)?\s*(?:fs|ps|ns|us|ms|s)?)")
 FINISH_TIME_RE = re.compile(r"\$finish at simulation time\s+([0-9eE.+_-]+(?:\s*[fpnum]?s)?)", re.I)
 PASS_RE = re.compile(r"\b(?:TEST\s+PASSED|UVM_TEST_PASSED|\*\*\s*TEST\s+PASSED\s*\*\*)\b", re.I)
@@ -86,7 +111,7 @@ FINISH_RE = re.compile(
     r"(?:#I Final Report|\$finish at simulation time|Simulation complete via|--- UVM Report Summary ---|V C S\s+S i m u l a t i o n\s+R e p o r t)"
 )
 FAIL_RE = re.compile(r"\b(?:TEST\s+FAILED|UVM_TEST_FAILED|\*\*\s*TEST\s+FAILED\s*\*\*)\b", re.I)
-FILE_LINE_RE = re.compile(r"([/\w.\-]+\.(?:svh?|v|vh|c|cc|cpp))[:\(](\d+)\)?")
+FILE_LINE_RE = re.compile(r'["\']?([/\w.\-]+\.(?:svh?|v|vh|c|cc|cpp))["\']?\s*(?:[:\(,]|\s+line\s+)\s*(\d+)\)?')
 RERUN_TARGET_RE = re.compile(r"(?:-t|--test)\s+['\"]?([^\s'\"]+)['\"]?")
 RERUN_CMD_RE = re.compile(r'^\s*(?:["\']?\$\{?SIMMER_BIN\}?["\']?|(?:/\S*/)?simmer)\b')
 
@@ -105,12 +130,13 @@ def _normalize_sig(kind: str, tag: str, msg: str) -> str:
 
 
 def _inspect_siblings(log_path: str) -> dict[str, Any]:
-    """Inspect sibling .pass/.err and rerun.sh files written by simmer/check_test.py."""
+    """Inspect sibling .pass/.err, rerun.sh, and simv.daidir in the run directory."""
     info: dict[str, Any] = {
         "sibling_status": None,
         "sibling_file": None,
         "sibling_first_error": None,
         "rerun_selector": None,
+        "sibling_daidir": None,
     }
     pass_file = log_path + ".pass"
     err_file = log_path + ".err"
@@ -133,7 +159,8 @@ def _inspect_siblings(log_path: str) -> dict[str, Any]:
         info["sibling_status"] = "pass"
         info["sibling_file"] = os.path.abspath(pass_file)
 
-    rerun_sh = os.path.join(os.path.dirname(os.path.abspath(log_path)), "rerun.sh")
+    run_dir = os.path.dirname(os.path.abspath(log_path))
+    rerun_sh = os.path.join(run_dir, "rerun.sh")
     if os.path.isfile(rerun_sh):
         try:
             with open(rerun_sh, "r", encoding="utf-8", errors="replace") as fh:
@@ -145,6 +172,10 @@ def _inspect_siblings(log_path: str) -> dict[str, Any]:
                             break
         except OSError:
             pass
+
+    cand_daidir = os.path.join(run_dir, "simv.daidir")
+    if os.path.isdir(cand_daidir):
+        info["sibling_daidir"] = cand_daidir
     return info
 
 
@@ -161,12 +192,20 @@ def parse_log(log_path: str, max_context: int = 3, max_signatures: int = 8) -> d
     seed: str | None = None
     finish_time: str | None = None
     fsdb_files: list[str] = []
+    daidir_paths: list[str] = []
+    if siblings["sibling_daidir"]:
+        daidir_paths.append(siblings["sibling_daidir"])
     uvm_summary: dict[str, int] = {}
     pass_markers: list[int] = []
     finish_markers: list[int] = []
     fail_markers: list[int] = []
+    uvm_info_seen = False
     custom_warning_count = 0
+    ral_alias_warning_count = 0
+    gls_timing_violation_count = 0
     first_custom_warning: dict[str, Any] | None = None
+    zero_checked_lines: list[str] = []
+    assert_disabled_lines: list[str] = []
 
     env_hits: list[dict[str, Any]] = []
     compile_hits: list[dict[str, Any]] = []
@@ -174,11 +213,11 @@ def parse_log(log_path: str, max_context: int = 3, max_signatures: int = 8) -> d
     timeout_hits: list[dict[str, Any]] = []
     sig_counts: Counter[str] = Counter()
 
-    # Rolling window to attach +/- context lines for the very first error
     ring: list[tuple[int, str]] = []
     first_error: dict[str, Any] | None = None
     first_error_context: list[str] = []
     trailing_capture = 0
+    pending_compile_source_window = 0
 
     with open(log_path, "r", encoding="utf-8", errors="replace") as fh:
         for lineno, raw_line in enumerate(fh, 1):
@@ -189,7 +228,18 @@ def parse_log(log_path: str, max_context: int = 3, max_signatures: int = 8) -> d
                 first_error_context.append(f"L{lineno}: {_truncate(line, 200)}")
                 trailing_capture -= 1
 
+            # Backfill VCS multi-line Error-[ID] file/line from immediately following lines
+            if pending_compile_source_window > 0 and first_error is not None and first_error.get("source") is None:
+                src_m = FILE_LINE_RE.search(line)
+                if src_m:
+                    first_error["source"] = f"{src_m.group(1)}:{src_m.group(2)}"
+                    pending_compile_source_window = 0
+                else:
+                    pending_compile_source_window -= 1
+
             # Metadata extraction
+            if not uvm_info_seen and line.startswith(("UVM_INFO", "%I-")):
+                uvm_info_seen = True
             if uvm_testname is None and "+UVM_TESTNAME=" in line:
                 m = TEST_NAME_RE.search(line)
                 if m:
@@ -206,6 +256,10 @@ def parse_log(log_path: str, max_context: int = 3, max_signatures: int = 8) -> d
                 m = FSDB_RE.search(line)
                 if m and m.group(1) not in fsdb_files:
                     fsdb_files.append(m.group(1))
+            if ".daidir" in line and len(daidir_paths) < 5:
+                m = DAIDIR_RE.search(line)
+                if m and m.group(1) not in daidir_paths:
+                    daidir_paths.append(m.group(1))
             if finish_time is None and "$finish at simulation time" in line:
                 m = FINISH_TIME_RE.search(line)
                 if m:
@@ -222,9 +276,21 @@ def parse_log(log_path: str, max_context: int = 3, max_signatures: int = 8) -> d
             if FAIL_RE.search(line):
                 fail_markers.append(lineno)
 
+            # Anti-fake-pass signal collection
+            if len(zero_checked_lines) < 3 and ZERO_CHECKED_RE.search(line):
+                zero_checked_lines.append(f"L{lineno}: {_truncate(line, 160)}")
+            if len(assert_disabled_lines) < 3 and ASSERT_DISABLED_RE.search(line):
+                assert_disabled_lines.append(f"L{lineno}: {_truncate(line, 160)}")
+
+            # Track non-fatal RAL alias warnings and GLS timing violations without hijacking first_error
+            if "uvm_reg_map" in line and RAL_ALIAS_RE.search(line):
+                ral_alias_warning_count += 1
+            if GLS_TIMING_RE.search(line):
+                gls_timing_violation_count += 1
+
             event: dict[str, Any] | None = None
 
-            # 1. Environment / license / LSF kill (skip benign UVM info lines)
+            # 1. Environment / license / LSF kill / DPI-C crash (skip benign UVM info lines)
             if not line.startswith(("%I-", "UVM_INFO")):
                 for pat, env_tag in ENV_PATTERNS:
                     if pat.search(line):
@@ -241,8 +307,22 @@ def parse_log(log_path: str, max_context: int = 3, max_signatures: int = 8) -> d
                         env_hits.append(event)
                         sig_counts[_normalize_sig("ENV", env_tag, line)] += 1
                         break
+                if event is None and DPI_CRASH_RE.search(line):
+                    src_m = FILE_LINE_RE.search(line)
+                    event = {
+                        "stage": "runtime_uvm",
+                        "kind": "DPI_OR_SIM_CRASH",
+                        "line": lineno,
+                        "time": None,
+                        "id": "DPI_CRASH",
+                        "hierarchy": None,
+                        "source": f"{src_m.group(1)}:{src_m.group(2)}" if src_m else None,
+                        "message": _truncate(line),
+                    }
+                    runtime_hits.append(event)
+                    sig_counts[_normalize_sig("CRASH", "DPI_CRASH", line)] += 1
 
-            # 2a. XinAnRiver / UVMF custom report server (%E- / %F- / %W-)
+            # 2a. UVMF / custom report server (%E- / %F- / %W-)
             if event is None and line.startswith(("%E-", "%F-", "%W-")):
                 m_cust = CUSTOM_UVM_STRUCTURED_RE.match(line)
                 if m_cust:
@@ -304,7 +384,7 @@ def parse_log(log_path: str, max_context: int = 3, max_signatures: int = 8) -> d
                 elif line.startswith("%W-"):
                     custom_warning_count += 1
 
-            # 2b. Standard UVM_ERROR / UVM_FATAL / RAL alias warning
+            # 2b. Standard UVM_ERROR / UVM_FATAL
             if event is None and (line.startswith("UVM_ERROR") or line.startswith("UVM_FATAL")):
                 if not m_sum:
                     m = UVM_ERROR_RE.match(line)
@@ -342,20 +422,6 @@ def parse_log(log_path: str, max_context: int = 3, max_signatures: int = 8) -> d
                             }
                             runtime_hits.append(event)
                             sig_counts[_normalize_sig(sev, sev, msg)] += 1
-            elif event is None and "uvm_reg_map" in line and RAL_ALIAS_RE.search(line):
-                t_m = TIME_FALLBACK_RE.search(line)
-                event = {
-                    "stage": "runtime_uvm",
-                    "kind": "RAL_MAP_ALIAS",
-                    "line": lineno,
-                    "time": t_m.group(1) if t_m else None,
-                    "id": "RAL_MAP_ALIAS",
-                    "hierarchy": None,
-                    "source": None,
-                    "message": _truncate(line),
-                }
-                runtime_hits.append(event)
-                sig_counts[_normalize_sig("RAL", "MAP_ALIAS", line)] += 1
 
             # 3. VCS Compile / Elab errors
             if event is None:
@@ -380,10 +446,12 @@ def parse_log(log_path: str, max_context: int = 3, max_signatures: int = 8) -> d
                         }
                         compile_hits.append(event)
                         sig_counts[_normalize_sig(stage.upper(), err_id, msg or line)] += 1
+                        if first_error is None and event["source"] is None:
+                            pending_compile_source_window = 3
                         break
 
-            # 4. SVA assertion failure
-            if event is None and ("Assertion" in line or "Offending" in line or "SVA_CHECKER_ERROR" in line or "ASRTST" in line or line.startswith('Error: "')):
+            # 4. SVA assertion failure or standalone SV $error/$fatal
+            if event is None and ("Assertion" in line or "Offending" in line or "SVA_CHECKER_ERROR" in line or line.startswith(('Error: "', 'Fatal: "'))):
                 m = SVA_FAIL_RE.match(line)
                 if m:
                     src_file, src_line, hier, sim_time, rest = m.groups()
@@ -400,22 +468,40 @@ def parse_log(log_path: str, max_context: int = 3, max_signatures: int = 8) -> d
                     runtime_hits.append(event)
                     sig_counts[_normalize_sig("SVA", hier, rest or line)] += 1
                 else:
-                    m2 = SVA_ALT_RE.search(line)
-                    if m2:
-                        t_m = TIME_FALLBACK_RE.search(line)
-                        msg_text = next((g for g in m2.groups() if g), line)
+                    m_sv = SV_STANDALONE_ERR_RE.match(line)
+                    if m_sv:
+                        sev_word, src_file, src_line, rest = m_sv.groups()
+                        t_m = TIME_FALLBACK_RE.search(rest)
+                        is_sva = "assertion" in rest.lower() or "offending" in rest.lower()
                         event = {
-                            "stage": "runtime_sva",
-                            "kind": "SVA_FAIL",
+                            "stage": "runtime_sva" if is_sva else "runtime_uvm",
+                            "kind": "SVA_FAIL" if is_sva else f"SV_{sev_word.upper()}",
                             "line": lineno,
                             "time": t_m.group(1) if t_m else None,
-                            "id": "SVA",
+                            "id": "SVA" if is_sva else f"SV_{sev_word.upper()}",
                             "hierarchy": None,
-                            "source": None,
-                            "message": _truncate(msg_text),
+                            "source": f"{src_file}:{src_line}",
+                            "message": _truncate(rest),
                         }
                         runtime_hits.append(event)
-                        sig_counts[_normalize_sig("SVA", "SVA", msg_text)] += 1
+                        sig_counts[_normalize_sig(event["kind"], f"{src_file}:{src_line}", rest)] += 1
+                    else:
+                        m2 = SVA_ALT_RE.search(line)
+                        if m2:
+                            t_m = TIME_FALLBACK_RE.search(line)
+                            msg_text = next((g for g in m2.groups() if g), line)
+                            event = {
+                                "stage": "runtime_sva",
+                                "kind": "SVA_FAIL",
+                                "line": lineno,
+                                "time": t_m.group(1) if t_m else None,
+                                "id": "SVA",
+                                "hierarchy": None,
+                                "source": None,
+                                "message": _truncate(msg_text),
+                            }
+                            runtime_hits.append(event)
+                            sig_counts[_normalize_sig("SVA", "SVA", msg_text)] += 1
 
             # 5. Solver / memory / generic timeout line
             if event is None and SOLVER_OR_MEM_ERR_RE.search(line):
@@ -464,8 +550,10 @@ def parse_log(log_path: str, max_context: int = 3, max_signatures: int = 8) -> d
     if first_error is None and siblings["sibling_status"] == "err" and first_custom_warning is not None:
         first_error = first_custom_warning
 
-    # Determine overall stage/verdict
+    # Anti-fake-pass evaluation on otherwise passing logs
+    fake_pass_flags: list[str] = []
     uvm_errs = uvm_summary.get("UVM_ERROR", 0) + uvm_summary.get("UVM_FATAL", 0)
+
     if first_error is not None:
         stage = first_error["stage"]
         verdict = "FAIL"
@@ -473,11 +561,41 @@ def parse_log(log_path: str, max_context: int = 3, max_signatures: int = 8) -> d
         stage = "timeout" if (siblings["sibling_first_error"] and "finish" in siblings["sibling_first_error"].lower()) else "runtime_uvm"
         verdict = "FAIL"
     elif (siblings["sibling_status"] == "pass" or pass_markers or finish_markers) and uvm_errs == 0:
-        stage = "pass"
-        verdict = "PASS"
+        if finish_time is not None and ZERO_TIME_RE.match(finish_time):
+            fake_pass_flags.append(f"zero_time_finish: $finish at {finish_time}")
+        if uvm_testname is not None and not uvm_summary and not uvm_info_seen:
+            fake_pass_flags.append("missing_uvm_activity: +UVM_TESTNAME set but zero UVM_INFO and no UVM Report Summary")
+        if zero_checked_lines:
+            fake_pass_flags.append(f"zero_checked_transactions: {zero_checked_lines[0]}")
+        if assert_disabled_lines:
+            fake_pass_flags.append(f"assertions_disabled_or_demoted: {assert_disabled_lines[0]}")
+        if gls_timing_violation_count > 0:
+            fake_pass_flags.append(f"gls_timing_violations_in_pass: {gls_timing_violation_count} timing violation(s)")
+        if not pass_markers and siblings["sibling_status"] != "pass" and not uvm_summary:
+            fake_pass_flags.append("finish_without_uvm_summary_or_pass_marker")
+
+        if fake_pass_flags:
+            stage = "suspect_pass"
+            verdict = "SUSPECT_PASS"
+        else:
+            stage = "pass"
+            verdict = "PASS"
     else:
         stage = "unknown"
         verdict = "INCOMPLETE_OR_UNKNOWN"
+
+    # Specialist routing hints
+    specialists: list[str] = []
+    if ral_alias_warning_count > 0:
+        specialists.append("ral-csr-selfcheck")
+    if gls_timing_violation_count > 0:
+        specialists.extend(["reset-release-settle-check", "netlist-structural-check"])
+    if stage == "timeout":
+        specialists.append("sim-heartbeat-monitor")
+    if verdict == "SUSPECT_PASS":
+        specialists.append("wave-inspector")
+    if fsdb_files and verdict in ("FAIL", "SUSPECT_PASS"):
+        specialists.append("xverif")
 
     total_error_events = len(env_hits) + len(compile_hits) + len(runtime_hits) + len(timeout_hits)
 
@@ -485,8 +603,11 @@ def parse_log(log_path: str, max_context: int = 3, max_signatures: int = 8) -> d
         "log_path": os.path.abspath(log_path),
         "size_bytes": stat.st_size,
         "total_lines": total_lines,
+        "simulator": "VCS",
         "verdict": verdict,
         "stage": stage,
+        "fake_pass_flags": fake_pass_flags,
+        "recommended_specialists": specialists,
         "metadata": {
             "uvm_testname": uvm_testname,
             "uvmf_sequence": uvmf_sequence,
@@ -494,8 +615,11 @@ def parse_log(log_path: str, max_context: int = 3, max_signatures: int = 8) -> d
             "seed": seed,
             "finish_time": finish_time,
             "fsdb_files": fsdb_files,
+            "daidir_paths": daidir_paths,
             "uvm_report_summary": uvm_summary,
             "custom_warning_count": custom_warning_count,
+            "ral_alias_warning_count": ral_alias_warning_count,
+            "gls_timing_violation_count": gls_timing_violation_count,
             "sibling_status": siblings["sibling_status"],
             "sibling_file": siblings["sibling_file"],
             "sibling_first_error": siblings["sibling_first_error"],
@@ -520,10 +644,11 @@ def parse_log(log_path: str, max_context: int = 3, max_signatures: int = 8) -> d
 
 
 def main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(description="Parse VCS/UVM/SVA simulation log into compact first-error JSON.")
+    parser = argparse.ArgumentParser(description="Parse VCS/UVM/SVA simulation log into compact first-error and anti-fake-pass JSON.")
     parser.add_argument("log_path", help="Path to VCS/UVM simulation or compile log")
     parser.add_argument("--context", type=int, default=3, help="Lines of context before/after first error (default: 3)")
     parser.add_argument("--max-signatures", type=int, default=8, help="Max unique error signatures (default: 8)")
+    parser.add_argument("--strict", action="store_true", help="Exit 1 unless verdict is PASS with zero fake_pass_flags")
     parser.add_argument("--compact", action="store_true", help="Emit single-line compact JSON")
     args = parser.parse_args(argv)
 
@@ -532,7 +657,11 @@ def main(argv: list[str]) -> int:
         print(json.dumps(result, ensure_ascii=False))
     else:
         print(json.dumps(result, indent=2, ensure_ascii=False))
-    return 2 if "error" in result else 0
+    if "error" in result:
+        return 2
+    if args.strict and (result["verdict"] != "PASS" or result["fake_pass_flags"]):
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
