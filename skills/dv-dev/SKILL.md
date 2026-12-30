@@ -22,13 +22,25 @@ Before writing code, inspect the local DV structure (prefer `soc-lsp` for System
    - **Scenarios covered** (positive, boundary, negative, reset/recovery) and actual DUT behavior coverpoints (never stimulus-only coverage).
    - **Checker Effectiveness Plan**: confirm no existing check is weakened, and state how any **new** scoreboard check or SVA will be proven to catch real faults (e.g., negative DV testcase / fault injection + companion SVA `cover property` hit > 0).
 
-## Step 2: Implement With Targeted Anti-Pitfall Self-Check
-Load only the shared Layer 4 checklist relevant to what you are writing:
+## Step 2: Implement With Write-Time Guardrails (First-Pass Clean)
+Enforce these rules **while writing SV/UVM/SVA code** (aligned 1-to-1 with `check_dv_diff.py` so code passes pre-flight on the first try):
+
+**Mandatory Write-Time Rules (Zero-Error Contract):**
+- **Factory registration**: Every non-virtual UVM class (`uvm_test`, `uvm_sequence`, `uvm_component`, `uvm_scoreboard`, `uvm_monitor`, `uvm_driver`, `uvm_agent`, `uvm_env`) MUST include `` `uvm_component_utils `` or `` `uvm_object_utils `` (`_param_` for parameterized classes).
+- **Checked calls**: Always check return values of `.randomize()` and `uvm_config_db#(...)::get(...)` with `if (!...) \`uvm_fatal(...)` — **never** bare calls or `void'(...)`.
+- **4-state X/Z comparisons**: Always use `===` / `!==` or `$isunknown(...)` against `'x`/`'z` literals — never 2-state `==` / `!=`.
+- **SVA safety**: Every `assert property` MUST have `disable iff (<rst>)` (or file-level `default disable iff`), bounded latency windows (`##[1:MAX]`, never `##[N:$]`), and a companion `cover property` for every implication (`|->` / `|=>`).
+- **Checker integrity**: Never delete or downgrade existing `` `uvm_error `` / `` `uvm_fatal `` / `assert property` / `$error` / `$fatal`, and never add `force`, `uvm_report_catcher`, `set_report_severity_override`, `UVM_NO_ACTION`, or `set_max_quit_count` without explicit approval.
+- **Headers, concurrency & hygiene**:
+  - Put `` `ifndef `` include guards on every new `.svh` and `` `include `` it in its owning package `.sv`.
+  - Wrap `disable fork;` inside an isolating `fork ... join` block; capture `for`-loop indices into `automatic` locals inside `fork ... join_none`.
+  - Preserve UVM RNG seed stability (avoid `$urandom`/`$random`) and avoid hardcoded `#Nns` wall-time delays (use clock-edge or event sync).
+
+Load the matching Layer 4 checklist for deeper domain rules when needed:
 - UVM DV testcases, sequences, monitors, drivers, or RAL → [checklists/uvm.md](../../checklists/uvm.md)
 - SVA properties, bind wrappers, or protocol assertions → [checklists/sva.md](../../checklists/sva.md)
 - Scoreboards, predictors, or end-of-test checkers → [checklists/scoreboard.md](../../checklists/scoreboard.md)
 - DPI-C / C++ reference models → [checklists/dpi.md](../../checklists/dpi.md)
-- Preserve UVM RNG seed reproducibility (avoid direct `$urandom`/`$random`), avoid hardcoded `#Nns` delays and permanent `force` statements, and keep non-vendor SystemVerilog aligned with project coding style.
 - If the repository uses Bazel and `BUILD`/`*.bzl` changed, format with `bazel run //:buildifier_fix` (local, non-EDA).
 
 ## Step 3: Zero-License Static Pre-Flight & Check Menu (No Auto-Simulation)
