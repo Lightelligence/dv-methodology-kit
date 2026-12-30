@@ -432,6 +432,156 @@ class TestAuditTestplan(unittest.TestCase):
             self.assertEqual(res["summary"]["unregistered_test_count"], 1)
             self.assertEqual(res["unregistered_tests"][0]["test"], "sys_iod_missing_test")
 
+    def test_dv_methods_reject_lint_cdc_and_exempt_formal(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            bzl = root / "tests.bzl"
+            bzl.write_text('verilog_dv_test_cfg(name = "pcie_smoke_test")\n', encoding="utf-8")
+            plan = root / "testplan.md"
+            plan.write_text(
+                "| VP ID | Spec Ref | Priority | Method | Category | Verification Objective | Test Target / Seq | Checker / SVA | Coverpoint | Status |\n"
+                "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |\n"
+                "| VP-01 | Sec 1.1 | P0 | Sim | Positive | Smoke | `pcie_smoke_test` | pcie_scb | cg::ok | Implemented |\n"
+                "| VP-02 | Sec 1.2 | P0 | Formal | Concurrency/Perf | Deadlock free | `fpv_arb_deadlock` | a_no_deadlock | c_grant | Implemented |\n"
+                "| VP-03 | Sec 1.3 | P1 | GLS | Reset/Recovery | Reset settle | `gls_rst_test` | rst_sva | cg::rst | Planned |\n"
+                "| VP-04 | Sec 1.4 | P1 | Emu | Boundary | Long burst | `emu_burst_test` | emu_scb | cg::burst | Planned |\n"
+                "| VP-05 | Sec 1.5 | P1 | Lint-CDC | Negative | RTL lint | `lint_job` | lint_rule | N/A (lint) | Planned |\n",
+                encoding="utf-8",
+            )
+            proc = subprocess.run(
+                [sys.executable, str(AUDIT_TESTPLAN_SCRIPT), "--plan", str(plan), "--tests-bzl", str(bzl), "--strict"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 1)
+            res = json.loads(proc.stdout)
+            self.assertEqual(res["by_method"], {"Emu": 1, "Formal": 1, "GLS": 1, "Lint-CDC": 1, "Sim": 1})
+            self.assertEqual(res["invalid_methods"], [{"vp_id": "VP-05", "method": "Lint-CDC"}])
+            # Formal target `fpv_arb_deadlock` is NOT flagged in unregistered_tests
+            unreg_names = {u["test"] for u in res["unregistered_tests"]}
+            self.assertNotIn("fpv_arb_deadlock", unreg_names)
+            self.assertEqual(res["summary"]["unregistered_implemented_test_count"], 0)
+
+    def test_catches_weak_p0_checker_missing_spec_ref_unjustified_waiver_and_unlinked_perf(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            plan = root / "testplan.md"
+            plan.write_text(
+                "| Amb ID | Spec Ref | Issue | Impact | Severity | Status | Resolution / Owner |\n"
+                "| :--- | :--- | :--- | :--- | :--- | :--- | :--- |\n"
+                "| AMB-1 | Sec 1 | Gap | Med | Non-Blocking | Open | TBD |\n"
+                "| AMB-1 | Sec 2 | Dup | Low | Non-Blocking | Resolved | Alice |\n\n"
+                "| VP ID | Spec Ref | Priority | Method | Category | Verification Objective | Test Target / Seq | Checker / SVA | Coverpoint | Status |\n"
+                "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |\n"
+                "| VP-01 | TBD | P0 | Sim | Positive | Basic | `a_test` | manual waveform inspection only | cg::a | Planned |\n"
+                "| VP-02 | Sec 2.1 | P0 | Sim | Positive | Waived bare | `b_test` | scb_b | cg::b | Waived |\n"
+                "| VP-03 | Sec 2.2 | P1 | Sim | Positive | Waived ok | `c_test` | scb_c | cg::c | Waived (DV-Lead: covered in top) |\n"
+                "| VP-04 | Sec 2.3 | P0 | Sim | Concurrency/Perf | P99 latency <= 180 ns | `d_test` | perf_mon | cg::d | Planned |\n",
+                encoding="utf-8",
+            )
+            proc = subprocess.run(
+                [sys.executable, str(AUDIT_TESTPLAN_SCRIPT), "--plan", str(plan), "--strict"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 1)
+            res = json.loads(proc.stdout)
+            self.assertEqual(res["unmapped_spec_refs"], ["VP-01"])
+            self.assertEqual(res["p0_weak_checkers"][0]["vp_id"], "VP-01")
+            self.assertEqual([w["vp_id"] for w in res["unjustified_waivers"]], ["VP-02"])
+            self.assertEqual(res["unlinked_perf_vps"], ["VP-04"])
+            self.assertEqual(res["duplicate_amb_ids"], ["AMB-1"])
+            self.assertEqual(res["unowned_open_ambiguities"], ["AMB-1"])
+            self.assertEqual(set(res["missing_recommended_categories"]), {"boundary", "negative", "reset"})
+
+    def test_strict_catches_unregistered_implemented_past_30_planned_rows(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            bzl = root / "tests.bzl"
+            bzl.write_text('verilog_dv_test_cfg(name = "existing_smoke_test")\n', encoding="utf-8")
+            rows = [
+                "| VP ID | Spec Ref | Priority | Method | Category | Verification Objective | Test Target / Seq | Checker / SVA | Coverpoint | Status |",
+                "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
+            ]
+            for i in range(1, 36):
+                rows.append(
+                    f"| VP-{i:03d} | Sec 1.{i} | P1 | Sim | Positive | Case {i} | `planned_{i}_test` | scb | cg::c{i} | Planned |"
+                )
+            rows.append(
+                "| VP-099 | Sec 9.9 | P0 | Sim | Negative | Missing impl | `ghost_impl_test` | scb | cg::g | Implemented |"
+            )
+            plan = root / "testplan.md"
+            plan.write_text("\n".join(rows) + "\n", encoding="utf-8")
+            proc = subprocess.run(
+                [sys.executable, str(AUDIT_TESTPLAN_SCRIPT), "--plan", str(plan), "--tests-bzl", str(bzl), "--strict"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 1)
+            res = json.loads(proc.stdout)
+            self.assertEqual(res["summary"]["unregistered_implemented_test_count"], 1)
+            self.assertEqual(res["unregistered_implemented_tests"][0]["test"], "ghost_impl_test")
+
+    def test_baseline_diff_and_sv_dir_and_tests_list_registries(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            sv_dir = root / "uvm_tests"
+            sv_dir.mkdir()
+            (sv_dir / "eth_dv_test.sv").write_text(
+                "class eth_base_dv_test extends uvm_test;\nendclass\n", encoding="utf-8"
+            )
+            tlist = root / "emu_tests.txt"
+            tlist.write_text("# emu targets\nemu_long_test\n", encoding="utf-8")
+
+            base = root / "baseline.md"
+            base.write_text(
+                "| VP ID | Spec Ref | Priority | Method | Category | Verification Objective | Test Target / Seq | Checker / SVA | Coverpoint | Status |\n"
+                "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |\n"
+                "| VP-01 | Sec 1 | P0 | Sim | Positive | A | `eth_base_dv_test` | eth_scb | cg::a | Implemented |\n"
+                "| VP-02 | Sec 2 | P0 | Sim | Negative | B | `eth_base_dv_test` | eth_sva | cg::b | Implemented |\n"
+                "| VP-03 | Sec 3 | P0 | Emu | Boundary | C | `emu_long_test` | emu_scb | cg::c | Implemented |\n",
+                encoding="utf-8",
+            )
+            # Current deletes VP-03, downgrades VP-01 P0->P2, weakens VP-02 checker to manual
+            cur = root / "current.md"
+            cur.write_text(
+                "| VP ID | Spec Ref | Priority | Method | Category | Verification Objective | Test Target / Seq | Checker / SVA | Coverpoint | Status |\n"
+                "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |\n"
+                "| VP-01 | Sec 1 | P2 | Sim | Positive | A | `eth_base_dv_test` | eth_scb | cg::a | Implemented |\n"
+                "| VP-02 | Sec 2 | P0 | Sim | Negative | B | `eth_base_dv_test` | manual wave check | cg::b | Waived (Lead: temp) |\n",
+                encoding="utf-8",
+            )
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(AUDIT_TESTPLAN_SCRIPT),
+                    "--plan",
+                    str(cur),
+                    "--sv-dir",
+                    str(sv_dir),
+                    "--tests-list",
+                    str(tlist),
+                    "--baseline",
+                    str(base),
+                    "--strict",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 1)
+            res = json.loads(proc.stdout)
+            self.assertEqual(res["summary"]["matched_bzl_test_count"], 1)
+            self.assertEqual(res["summary"]["unregistered_test_count"], 0)
+            bdiff = res["baseline_diff"]
+            self.assertEqual(bdiff["deleted_vps"], ["VP-03"])
+            self.assertEqual(bdiff["downgraded_priorities"], [{"vp_id": "VP-01", "baseline": "P0", "current": "P2"}])
+            self.assertEqual(bdiff["weakened_checkers"][0]["vp_id"], "VP-02")
+            self.assertEqual(bdiff["newly_waived_p0_vps"], ["VP-02"])
+
 
 class TestSummarizeCoverage(unittest.TestCase):
     def test_parses_urg_text_report_and_flags_vc_cov_unr_el(self) -> None:
