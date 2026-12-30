@@ -153,6 +153,101 @@ class TestParseVcsLog(unittest.TestCase):
             self.assertEqual(res["metadata"]["sibling_status"], "pass")
             self.assertEqual(res["metadata"]["rerun_selector"], "//hw/dv/project_benches/sys/tb/tests:my_perf_test")
 
+    def test_ral_alias_warning_does_not_hijack_real_uvm_error(self) -> None:
+        log = "\n".join([
+            "UVM_WARNING @ 0ns: reporter [uvm_reg_map] RegModel In map default_map overlaps with address 0x100",
+            "UVM_ERROR hw/dv/scb.sv(99) @ 5420ns: uvm_test_top.env.scb [CRC_ERR] bad crc",
+            "UVM_ERROR : 1",
+            "UVM_FATAL : 0",
+        ])
+        res = self._run_parser(log)
+        self.assertEqual(res["verdict"], "FAIL")
+        self.assertEqual(res["first_error"]["id"], "CRC_ERR")
+        self.assertEqual(res["first_error"]["source"], "hw/dv/scb.sv:99")
+        self.assertEqual(res["metadata"]["ral_alias_warning_count"], 1)
+        self.assertIn("ral-csr-selfcheck", res["recommended_specialists"])
+
+    def test_catches_fake_pass_variants_as_suspect_pass(self) -> None:
+        # 1. Zero-time $finish
+        res0 = self._run_parser("\n".join([
+            "UVM_INFO @ 0ns: reporter [RNTST] Running test +UVM_TESTNAME=smoke_test",
+            "UVM_ERROR : 0",
+            "UVM_FATAL : 0",
+            "$finish at simulation time 0ns",
+            "** TEST PASSED **",
+        ]))
+        self.assertEqual(res0["verdict"], "SUSPECT_PASS")
+        self.assertTrue(any("zero_time_finish" in f for f in res0["fake_pass_flags"]))
+        self.assertIn("wave-inspector", res0["recommended_specialists"])
+
+        # 2. Zero checked transactions + disabled assertions
+        res1 = self._run_parser("\n".join([
+            "Command: simv +UVM_TESTNAME=smoke_test -assert disable",
+            "UVM_INFO @ 100ns: uvm_test_top.env.scb [SCB] Summary: 0 transactions checked",
+            "UVM_ERROR : 0",
+            "UVM_FATAL : 0",
+            "$finish at simulation time 1000ns",
+            "** TEST PASSED **",
+        ]))
+        self.assertEqual(res1["verdict"], "SUSPECT_PASS")
+        self.assertTrue(any("zero_checked_transactions" in f for f in res1["fake_pass_flags"]))
+        self.assertTrue(any("assertions_disabled_or_demoted" in f for f in res1["fake_pass_flags"]))
+
+        # 3. GLS timing violation inside passing run
+        res2 = self._run_parser("\n".join([
+            "UVM_INFO @ 50ns: reporter [RNTST] Running test +UVM_TESTNAME=gls_smoke_test",
+            "Warning-[TCHK_SETUPHOLD] Timing violation at 200ns on u_dut.u_ff",
+            "UVM_ERROR : 0",
+            "UVM_FATAL : 0",
+            "$finish at simulation time 1000ns",
+            "** TEST PASSED **",
+        ]))
+        self.assertEqual(res2["verdict"], "SUSPECT_PASS")
+        self.assertEqual(res2["metadata"]["gls_timing_violation_count"], 1)
+        self.assertIn("reset-release-settle-check", res2["recommended_specialists"])
+
+        # 4. +UVM_TESTNAME with zero UVM activity & no report summary -> SUSPECT_PASS and --strict exits 1
+        with tempfile.NamedTemporaryFile("w", suffix=".log", delete=False, encoding="utf-8") as fh:
+            fh.write("Command: simv +UVM_TESTNAME=empty_test\n$finish at simulation time 10ns\n")
+            p = Path(fh.name)
+        try:
+            proc = subprocess.run(
+                [sys.executable, str(PARSE_SCRIPT), str(p), "--strict"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 1)
+            res3 = json.loads(proc.stdout)
+            self.assertEqual(res3["verdict"], "SUSPECT_PASS")
+            self.assertTrue(any("missing_uvm_activity" in f for f in res3["fake_pass_flags"]))
+        finally:
+            p.unlink(missing_ok=True)
+
+    def test_parses_vcs_multiline_compile_standalone_sv_error_dpi_crash_and_daidir(self) -> None:
+        # Multi-line VCS Error-[...] with file/line on next line + daidir extraction
+        res_comp = self._run_parser("\n".join([
+            "Chronologic VCS simulator using /work/build/sys_tb__VCS_VCOMP/simv.daidir",
+            "Error-[ICPSD] Illegal combination of procedural and continuous drivers",
+            '  "hw/dv/tb_top.sv", 88: signal foo has multiple drivers',
+        ]))
+        self.assertEqual(res_comp["verdict"], "FAIL")
+        self.assertEqual(res_comp["stage"], "compile")
+        self.assertEqual(res_comp["first_error"]["source"], "hw/dv/tb_top.sv:88")
+        self.assertEqual(res_comp["metadata"]["daidir_paths"], ["/work/build/sys_tb__VCS_VCOMP/simv.daidir"])
+
+        # Standalone SV $error without `at time`
+        res_sv = self._run_parser('Error: "hw/dv/chk.sv", 42: unexpected crc mismatch\n')
+        self.assertEqual(res_sv["verdict"], "FAIL")
+        self.assertEqual(res_sv["first_error"]["kind"], "SV_ERROR")
+        self.assertEqual(res_sv["first_error"]["source"], "hw/dv/chk.sv:42")
+
+        # DPI-C crash
+        res_dpi = self._run_parser("simv: hw/dv/ref_model.cpp:55: void step(): Assertion `ptr != nullptr' failed.\n")
+        self.assertEqual(res_dpi["verdict"], "FAIL")
+        self.assertEqual(res_dpi["first_error"]["kind"], "DPI_OR_SIM_CRASH")
+        self.assertEqual(res_dpi["first_error"]["source"], "hw/dv/ref_model.cpp:55")
+
 
 class TestPretoolGuard(unittest.TestCase):
     def _eval(self, tool_name: str, args: dict) -> dict:
