@@ -17,6 +17,7 @@ CHECK_DV_DIFF_SCRIPT = REPO_ROOT / "skills" / "dv-dev" / "scripts" / "check_dv_d
 CLASSIFY_SCRIPT = REPO_ROOT / "skills" / "dv-review" / "scripts" / "classify_diff.py"
 AUDIT_TESTPLAN_SCRIPT = REPO_ROOT / "skills" / "dv-spec-to-testplan" / "scripts" / "audit_testplan.py"
 SUMMARIZE_COV_SCRIPT = REPO_ROOT / "skills" / "dv-coverage-closure" / "scripts" / "summarize_coverage.py"
+AUDIT_RAL_SCRIPT = REPO_ROOT / "skills" / "ral-csr-selfcheck" / "scripts" / "audit_ral.py"
 PRETOOL_SCRIPT = REPO_ROOT / "adapters" / "xinanriver" / "pretool_guard.py"
 SESSION_SCRIPT = REPO_ROOT / "adapters" / "xinanriver" / "session_env_check.py"
 
@@ -1219,6 +1220,135 @@ class TestSummarizeCoverage(unittest.TestCase):
             # .el hygiene: Branch 2 ("TBD") + Assert (missing annotation) flagged; Block 1 valid
             self.assertEqual(el["assertion_exclusion_count"], 1)
             self.assertEqual(el["unjustified_exclusion_count"], 2)
+
+
+class TestAuditRal(unittest.TestCase):
+    def test_clean_32bit_and_64bit_ral_passes_strict(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            ral = Path(td) / "clean_ral.sv"
+            ral.write_text(
+                "class ctrl_reg extends uvm_reg;\n"
+                "  rand uvm_reg_field en;\n"
+                "  rand uvm_reg_field mode;\n"
+                "  function new(string name = \"ctrl_reg\");\n"
+                "    super.new(name, 32, UVM_NO_COVERAGE);\n"
+                "  endfunction\n"
+                "  virtual function void build();\n"
+                "    this.en = uvm_reg_field::type_id::create(\"en\");\n"
+                "    this.en.configure(this, 1, 0, \"RW\", 0, 1'h1, 1, 1, 0);\n"
+                "    this.mode = uvm_reg_field::type_id::create(\"mode\");\n"
+                "    this.mode.configure(this, 4, 4, \"RW\", 0, 4'h3, 1, 1, 0);\n"
+                "    add_hdl_path_slice(\"ctrl_q\", 0, 32);\n"
+                "  endfunction\n"
+                "endclass\n\n"
+                "class addr64_reg extends uvm_reg;\n"
+                "  rand uvm_reg_field base_addr;\n"
+                "  function new(string name = \"addr64_reg\");\n"
+                "    super.new(name, 64, UVM_NO_COVERAGE);\n"
+                "  endfunction\n"
+                "  virtual function void build();\n"
+                "    this.base_addr = uvm_reg_field::type_id::create(\"base_addr\");\n"
+                "    this.base_addr.configure(this, 48, 12, \"RW\", 0, 48'h0, 1, 1, 0);\n"
+                "    add_hdl_path_slice(\"addr64_q\", 0, 64);\n"
+                "  endfunction\n"
+                "endclass\n\n"
+                "class top_reg_block extends uvm_reg_block;\n"
+                "  rand ctrl_reg ctrl;\n"
+                "  rand addr64_reg addr64;\n"
+                "  virtual function void build();\n"
+                "    default_map = create_map(\"default_map\", 'h0, 8, UVM_LITTLE_ENDIAN);\n"
+                "    default_map.add_reg(this.ctrl, 'h0, \"RW\");\n"
+                "    default_map.add_reg(this.addr64, 'h8, \"RW\");\n"
+                "  endfunction\n"
+                "endclass\n",
+                encoding="utf-8",
+            )
+            proc = subprocess.run(
+                [sys.executable, str(AUDIT_RAL_SCRIPT), "--ral", str(ral), "--strict"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
+            st = json.loads(proc.stdout)["static_audit"]["summary"]
+            self.assertEqual(st["reg_classes"], 2)
+            self.assertEqual(st["reg_blocks"], 1)
+            self.assertEqual(st["add_reg_calls"], 2)
+            self.assertEqual(st["hdl_path_calls"], 2)
+            self.assertEqual(st["bit_overlap_count"], 0)
+            self.assertEqual(st["width_overflow_count"], 0)
+            self.assertEqual(st["reset_overflow_count"], 0)
+            self.assertEqual(st["duplicate_offset_count"], 0)
+            self.assertEqual(st["misaligned_offset_count"], 0)
+            self.assertEqual(st["reg_test_bypass_count"], 0)
+            self.assertEqual(st["auto_predict_count"], 0)
+
+    def test_defective_ral_and_runtime_alias_log_fail_strict(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            ral = root / "bad_ral.sv"
+            ral.write_text(
+                "class bad_reg extends uvm_reg;\n"
+                "  rand uvm_reg_field f_lo;\n"
+                "  rand uvm_reg_field f_hi;\n"
+                "  rand uvm_reg_field f_over;\n"
+                "  function new(string name = \"bad_reg\");\n"
+                "    super.new(name, 32, UVM_NO_COVERAGE);\n"
+                "  endfunction\n"
+                "  virtual function void build();\n"
+                "    this.f_lo.configure(this, 8, 0, \"RW\", 0, 8'hFF, 1, 1, 0);\n"
+                "    // Overlaps f_lo [7:0] at bits [7:4] AND reset exceeds 4-bit width\n"
+                "    this.f_hi.configure(this, 4, 4, \"BOGUS_POL\", 0, 8'h3F, 1, 1, 0);\n"
+                "    // Exceeds 32-bit register width [35:28]\n"
+                "    this.f_over.configure(this, 8, 28, \"RW\", 0, 8'h0, 1, 1, 0);\n"
+                "  endfunction\n"
+                "endclass\n\n"
+                "class bad_block extends uvm_reg_block;\n"
+                "  rand bad_reg ch_cfg_0;\n"
+                "  rand bad_reg ch_cfg_1;\n"
+                "  rand bad_reg unaligned_reg;\n"
+                "  virtual function void build();\n"
+                "    default_map = create_map(\"default_map\", 'h0, 4, UVM_LITTLE_ENDIAN);\n"
+                "    default_map.add_reg(this.ch_cfg_0, 'h100, \"RW\");\n"
+                "    default_map.add_reg(this.ch_cfg_1, 'h100, \"RW\");\n"
+                "    default_map.add_reg(this.unaligned_reg, 'h106, \"RW\");\n"
+                "    uvm_resource_db#(bit)::set({\"REG::\", get_full_name(), \".ch_cfg_0\"}, \"NO_REG_TESTS\", 1, this);\n"
+                "    default_map.set_auto_predict(1);\n"
+                "  endfunction\n"
+                "endclass\n",
+                encoding="utf-8",
+            )
+            log = root / "sim.log"
+            log.write_text(
+                "UVM_WARNING @ 0ns: reporter [RegModel] In map 'top_map' register 'lane_0' maps to same address as register 'lane_1': 'h200\n"
+                "UVM_WARNING @ 0ns: reporter [RegModel] In map 'top_map' register 'lane_2' maps to same address as register 'lane_0': 'h200\n",
+                encoding="utf-8",
+            )
+            proc = subprocess.run(
+                [sys.executable, str(AUDIT_RAL_SCRIPT), "--ral", str(ral), "--log", str(log), "--strict"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 1)
+            res = json.loads(proc.stdout)
+            sa = res["static_audit"]
+            st = sa["summary"]
+            self.assertEqual(st["bit_overlap_count"], 1)
+            self.assertEqual(st["width_overflow_count"], 1)
+            self.assertEqual(st["reset_overflow_count"], 1)
+            self.assertEqual(st["unknown_policy_count"], 1)
+            self.assertEqual(st["duplicate_offset_count"], 1)
+            self.assertTrue(sa["duplicate_offsets"][0]["suspected_stride_loss"])
+            self.assertEqual(st["misaligned_offset_count"], 1)
+            self.assertEqual(st["reg_test_bypass_count"], 1)
+            self.assertEqual(st["auto_predict_count"], 1)
+
+            la = res["log_audit"]
+            self.assertEqual(la["alias_warning_lines"], 2)
+            self.assertEqual(la["unique_alias_addresses"], 1)
+            self.assertEqual(la["alias_groups"][0]["count"], 3)
+            self.assertTrue(la["alias_groups"][0]["suspected_stride_loss"])
 
 
 class TestPluginManifests(unittest.TestCase):

@@ -1,94 +1,85 @@
 ---
 name: ral-csr-selfcheck
 description: >
-  RAL/CSR 模型自检与寄存器级验证：从 UVM map alias 警告定位生成缺陷，静态检查地址唯一性、
-  字段位宽覆盖、访问属性与 reset 值，再按阶梯做 frontdoor CSR 测试。当出现
-  "maps to same address as register" 警告、.rdl/ralf 变更后需要验证寄存器模型一致、
-  需要新增 CSR 读写语义测试、或寄存器写得进去但功能通路无反应需要区分层次时使用。
+  Dual-track CSR verification covering both CSR RTL (Formal CSR / VC Formal)
+  and DV code (UVM-1.2 RAL static audit + frontdoor verification ladder). Use
+  when auditing UVM map alias warnings ("maps to same address"), validating
+  .rdl/.yaml/.ralf changes, checking RAL model integrity, planning Formal CSR
+  vs dynamic frontdoor sign-off, or debugging CSR-to-datapath disconnects.
 ---
 
-# RAL / CSR 自检
+# Dual-Track CSR Verification (`ral-csr-selfcheck`)
 
-目标是先证明**寄存器模型本身可信**，再用它证明 DUT。模型错了，后面所有 CSR 测试都在验证一个错误的期望值。
+CSR 验证同时面对两个并重对象：**CSR RTL code** 与 **DV code（UVM RAL 模型 + Adapter/Predictor + Frontdoor 通路）**。
+- **Track 1（CSR RTL 正确性）**：优先通过 **Formal CSR**（如 VC Formal CSR App）直接针对 CSR RTL 做数学穷尽证明（Reset、全读写属性、`WSTRB`、地址空洞/非法访问响应、无串扰、Lock/Sticky、HW/SW 并发优先级）。
+- **Track 2（DV Code 与系统集成正确性）**：Formal CSR **不验证 UVM RAL 和 DV code**；必须由 `audit_ral.py` 静态自检 + Frontdoor 动态 DV testcase 闭环验证 **真源 `.rdl` ↔ UVM RAL ↔ Adapter/Predictor ↔ Subsystem/Top 总线 ↔ CSR RTL ↔ 下游硬件功能**。
 
-## 0. 先盘点项目的 RAL 来源
+## 0. 先盘点真源与生成链（锁定同源同版本）
 
-通常有两条独立来源，不要混为一谈（以当前项目 Adapter / `BUILD` 为准）：
-
-| 来源 | 典型生成链 | 典型产物 |
+| 来源 | 典型生成链 | 治理边界 |
 | --- | --- | --- |
-| 自研块（RDL / YAML） | `*.rdl` / `*.yaml` → 寄存器生成规则（如 `env/sysrdl.bzl`、`yml2reg`） | 生成的 RTL regfile 与 DV RAL package/filelist |
-| 外部 Vendor IP（RALF / IP-XACT） | `*.ralf` / vendor 生成器 | 外部交付的 `ral_*_pkg.sv` |
+| 自研块（In-House `.rdl` / `.yaml`） | 真源 → 同时生成 **CSR RTL** 与 **DV UVM RAL** | 唯一真源；严禁手改生成物；Formal CSR 与 UVM RAL 必须锁定**同一真源 SHA** |
+| 外部 Vendor IP（`.ralf` / IP-XACT） | Vendor 交付 RTL + `ral_*_pkg.sv` | 只读审计并走 vendor 交付流程，严禁就地魔改 |
 
-- 确认顶层根模型实例（如 `sys_rm`）及其在 env reset 阶段的 `reset()` 调用路径。
-- **生成物不手改**：`.rdl`/`.ralf`/`.yaml` 是唯一真源；修改必须在源文件上完成并重新生成。外部交付的 vendor RAL 若存在缺陷，应走 vendor 交付流程而不是就地打补丁。
+## 1. Track 1：CSR RTL 验证（Formal CSR 优先 + 防假证明）
 
-## 1. 先读 UVM Map 警告
+若模块已接入或计划引入 **VC Formal CSR**，按 [formal-csr-checklist.md](references/formal-csr-checklist.md) 核查：
+1. 覆盖全部 6 项 RTL 语义：POR/Soft Reset、全访问属性、`WSTRB` 子字写不误清相邻字节、地址译码唯一性与空洞/非法响应、Lock/Sticky、HW/SW 并发写优先级。
+2. 严守 6 条防假证明红线：
+   - 只接受 **`Proven`**（`Bounded`/`Undetermined` 不算关闭）；
+   - 审查所有总线 `assume` 未 over-constrain 且 companion cover 均 `Covered`；
+   - 不遗漏 HW 侧写回（`hw_we`/`hwset`/`hwclr`）；
+   - 锁定 Formal CSR 与 UVM RAL 使用**同一份 `.rdl` 版本**；
+   - 不以块级 Formal 替代顶层集成连通性与下游硬件功能联动测试。
 
-UVM 在 `build_phase` 就会报同址寄存器，`t=0` 即可看到，无需跑完仿真：
+## 2. Track 2A：UVM RAL 静态自检与 Map Alias 审计（零 License、零临时文件）
 
-```text
-%W-(...uvm_reg_map.svh:...)[reporter]{...0.000} In map '<map path>' register
-'<reg A>' maps to same address as register '<reg B>': 'h....
+无论是否跑了 Formal CSR，都必须先用确定性脚本 [audit_ral.py](scripts/audit_ral.py) 证明 **UVM RAL 模型本身可信**（详细命令见 [ral-checks.md](references/ral-checks.md)）：
+
+```bash
+python3 skills/ral-csr-selfcheck/scripts/audit_ral.py \
+  --ral <path/to/ral_pkg_or_dir> \
+  [--log <exact_run_dir>/stdout.log] \
+  --strict
 ```
 
-从精确匹配的运行目录 `stdout.log` 抓取并按地址聚合（命令见 `references/ral-checks.md`）。
+检查并处置以下全部输出：
+- **字段模型缺陷**：`bit_overlaps`（位重叠）、`width_overflows`（按每个寄存器真实 `super.new(name, N, ...)` 位宽校验，兼容 32/64-bit）、`reset_overflows`（reset 值超出字段位宽）、`unknown_policies`。
+- **地址映射缺陷**：`duplicate_offsets`（同址冲突，自动标识 `suspected_stride_loss` 数组步长丢失）与 `misaligned_offsets`；联合 `--log` 聚合 `t=0` 的 `maps to same address` 告警。
+  - **有意 alias / 影子寄存器**：保留，补注释并在测试中显式验证 bank 切换。
+  - **生成缺陷（stride 丢失）**：修真源 `.rdl`/`.yaml` 后重新生成，不手改产物。
+- **反假 Pass 红线**：
+  - `reg_test_bypasses`：**严禁**用 `NO_REG_TESTS` / `NO_REG_HW_RESET_TEST` / `NO_REG_BIT_BASH_TEST` 掩盖缺陷（会导致 UVM 内置序列静默跳过全部寄存器却报 `0 UVM_ERROR` 假通过！）。
+  - `auto_predict_hits`：检查 `set_auto_predict(1)` 是否绕过了真实 bus predictor 导致 mirror 自己比自己。
 
-**判定顺序**：
+## 3. Track 2B：Hybrid Frontdoor 动态验证阶梯（防假 Pass）
 
-1. 在生成包里定位这两个寄存器的 `add_reg(this.<name>, 'h<off>, ...)`，确认是真实同偏移，而非显示地址加基址后的错觉。
-2. 按同址分组：如果一组是同名加 `_N` 后缀且字段完全相同，几乎必然是数组 `stride` 丢失。
-3. 分三类处置：
-   - **有意 alias / 影子寄存器**（同址由索引寄存器切换 bank）：保留，补充注释与 exclusion，并在测试中显式覆盖 bank 切换语义。
-   - **生成缺陷**（stride 丢失）：修生成输入后重生成，不手改生成物。
-   - **手工编辑污染**：回退到干净生成版本。
-4. **禁止**用 `NO_REG_TESTS` / `NO_REG_BIT_BASH_TEST` 掩盖上述任何一类缺陷。
+根据该模块是否已完成 Track 1 Formal CSR `Proven` 选择验证深度：
 
-> **后果说明**：alias 不只是日志噪音。UVM `predict`/`mirror` 按地址索引，写一个寄存器会污染同址其它寄存器的 mirror，导致 CSR 测试出现假 PASS 或假 FAIL。
+- **路径 A（Block 已完成 Formal CSR `Proven` — 推荐全芯片分工）**：
+  - 免去在 Subsystem/Top 对上千寄存器重复跑昂贵的全量 `bit_bash` / `mem_walk`；
+  - 聚焦端到端集成闭环：**首尾寄存器 & 跨桥地址边界连通性** + **Adapter `WSTRB`/字节序 & Predictor 同步** + **有意 Alias bank 切换** + **写 CSR 触发下游硬件功能（中断/DMA/门控/模式）的 DV testcase**。
+- **路径 B（尚未接入 Formal CSR 或 Vendor IP — 完整 9 级 Frontdoor 阶梯）**：
+  1. `hw_reset`（硬复位后比对 RW/RO，跳过 WO/volatile）
+  2. `rw`（写随机值读回）
+  3. `ro`（写无效、读回原值）
+  4. `w1c` / `w0c`（置位后逐位写 1/0 清除）
+  5. `wstrb`（按字节/子字写，验证未使能字节与相邻 W1C 位不被误改）
+  6. `illegal / hole`（写保留位、访问地址空洞、写 RO / 读 WO 的总线响应与防挂死）
+  7. `soft_reset / lock`（POR vs Soft Reset 区分、Sticky 保持、Lock 位上锁阻断）
+  8. `bit_bash` & `mem_walk`（相邻位串扰与地址译码串扰）
+  9. `alias`（有意 alias 组的 bank 切换语义）
 
-## 2. 静态检查（只读，不跑仿真）
+**动态 CSR 假 Pass 核查**：
+- 必须确认真实总线 frontdoor 交易数 > 0 且非跳过寄存器数 > 0（结合 `parse_vcs_log.py --strict`）；
+- **禁止**用 CPU 直写物理地址替代 UVM RAL `default_map` frontdoor 来宣称 RAL 已验；backdoor 仅用于 preload 与 compare。
 
-| 检查项 | 判据 |
-| --- | --- |
-| 地址唯一性 | 同 map 内 `add_reg` 偏移不重复；重复必须有 §1 结论背书 |
-| 地址对齐 | 32-bit 寄存器按 4 字节对齐（64-bit 按 8 字节）；非对齐需单独说明 |
-| 数组 stride | 元素偏移 = `base + n * stride`，与 RDL/Spec 一致 |
-| 字段覆盖 | 同寄存器内字段位不重叠，`max(lsb + width) <= reg_width` |
-| 访问属性 | RAL 的 `"RW"/"RO"/"WO"/"W1C"` 与 RDL 的 `sw`/`hw` 属性一致 |
-| reset 值 | `configure(..., reset_value, ...)` 与 RDL 默认值一致；`set_reset(..., "SOFT")` 仅用于确需软复位的字段 |
-| backdoor | 关键寄存器有 `hdl_path`，否则只能走 frontdoor（需评估回归时间成本） |
+## 4. 分层证据与边界
 
-字段覆盖与 reset 抽查脚本骨架见 `references/ral-checks.md`。
-
-## 3. 运行期 CSR 测试阶梯
-
-前一级未通过不进入下一级：
-
-1. `hw_reset`：硬复位后 mirror 与 reset 值比对（比 RW/RO，跳过 WO 与 volatile）
-2. `rw`：写随机值读回
-3. `ro`：写入无效，读回原值
-4. `w1c` / `w0c`：先置位再逐位写 1/0 清除
-5. `bit_bash`：逐位翻转，检测相邻位串扰
-6. `mem walk`：连续地址遍历，检测地址译码串扰
-7. `alias`：对 §1 确认的有意 alias 组做显式切换语义测试
-
-落位与通路纪律：
-- 测试注册与 sequence 位置遵循当前项目 Adapter（如 XinAnRiver 见 `adapters/xinanriver/profile.json` 中的 `iod_tests_bzl` 与 `iod_seq_dir`）。
-- 通过 `default_map` 走真实总线 frontdoor（APB/AXI），backdoor 仅用于 preload 与 compare。
-- **禁止**用 CPU 直写地址替代 frontdoor CSR 模型测试来“顺便”宣称寄存器已验。
-
-## 4. 证据分级
-
-| 级别 | 来源 | 能证明 | 不能证明 |
+| 证据层 | 验证对象 | 能证明 | 不能证明 |
 | --- | --- | --- | --- |
-| 结构 | 生成包静态分析、`BUILD`/filelist | 模型与 RDL/RALF 一致 | DUT 硬件行为 |
-| 日志 | 选定仿真的 console（警告/计数） | 该次 run 的模型构建状态 | 功能通路正确 |
-| 波形/backdoor | 选定仿真的采样 | 具体地址的实际值 | 其它地址与下游功能 |
+| Formal CSR (`Proven`) | Spec ↔ CSR RTL | 单块 CSR RTL 语义穷尽正确 | UVM RAL/Adapter 正确、顶层跨桥集成、下游功能生效 |
+| `audit_ral.py` 静态审计 | UVM RAL 模型 | 生成包内部位宽/地址/跳过项自洽 | DUT 硬件行为 |
+| Frontdoor DV Testcase | RAL ↔ 总线 ↔ CSR RTL | 软件模型、总线桥接与寄存器读写闭环 | 未测下游硬件功能（需独立功能用例证明） |
 
-- **硬规则**：`maps to same address` 清零不等于寄存器功能正确，只说明模型内部自洽。
-- **分层报告**：CSR 读写通 ≠ 下游功能通路通（例如中断寄存器写读正确只证明总线→CSR 通路，ISR 未执行属于中断控制器/CPU 侧问题）；报告必须分层说明。
-
-## 5. 边界
-
-- 只读分析不改生成物；要修就改 `.rdl`/`.ralf`/`.yaml` 并重新生成。
-- 发起 CSR 仿真属于 DV 验证菜单项，须由工程师显式确认，本 skill 不擅自跑仿真。
+- 只读审计不修改生成物；发起任何 VCS / Formal 运行须经工程师显式确认（遵循 `dv-dev` Check Menu 纪律）。
