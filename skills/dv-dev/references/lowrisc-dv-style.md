@@ -21,16 +21,16 @@ Reference baseline: [lowRISC/style-guides](https://github.com/lowRISC/style-guid
   - `` `DV_CHECK_* `` / `` `CMN_CHECK_* `` comparison helpers for uniform diagnostic formatting.
 - Use `UVM_DEFAULT` in field automation macros (`uvm_field_*`) and instantiate UVM objects via `<type>::type_id::create(...)` inside `build_phase()` / `body()` (not `new()`, except TLM ports and covergroups).
 
-## 3. Forbidden System Tasks & Side-Effect Rules (IEEE 1800)
+## 3. Forbidden SystemVerilog (IEEE 1800) Tasks & Side-Effect Rules (UVM-1.2 Compatible)
 - **Never** place side-effect calls (especially `randomize()`) inside `assert(...)` — disabling assertions skips execution completely!
 - **Forbidden system tasks**:
-  - `$random`, `$dist_*` → breaks IEEE 1800 random stability (use `randomize()` or `$urandom` / `$urandom_range`).
+  - `$random`, `$dist_*` → breaks SystemVerilog (IEEE 1800) random stability (use `randomize()` or `$urandom` / `$urandom_range`).
   - `$psprintf` → non-LRM (use `$sformatf`).
   - `$srandom` → non-LRM (use `process::self().srandom()`).
 
-## 4. Configuration, Sequences, Logging & Coverage
+## 4. Configuration, Sequences, Logging & Coverage (UVM-1.2)
 - **ConfigDB**: Use `uvm_config_db` exclusively (never `uvm_resource_db` or deprecated `set_config_*`/`get_config_*`), pass config objects rather than bare scalars, avoid wildcards, and always check `get()` return value.
-- **Sequences**: Use `pre_start()` / `post_start()` instead of `pre_body()` / `post_body()` (ensures subsequences execute hooks); prefer clock-cycle waits over absolute `#Nns` delays for Emulation/GLS portability.
+- **Sequences**: Use `pre_start()` / `post_start()` instead of `pre_body()` / `post_body()` (ensures subsequences execute hooks) and `get_starting_phase()` instead of direct `starting_phase` access in UVM-1.2; prefer clock-cycle waits over absolute `#Nns` delays for Emulation/GLS portability.
 - **Wait & Fork**: Always wrap `disable fork;` inside an isolating `fork : isolation_fork begin fork ... join_any disable fork; end join` block.
 - **Logging**: Inside UVM classes, use `` `uvm_info `` / `` `uvm_error `` / `` `uvm_fatal `` (single-line, parse-friendly) instead of `$display` or `uvm_report_*`.
 - **Functional Coverage**: Never rely on `illegal_bins` as a sole checker (coverage may be disabled or simulators may still pass); pair illegal conditions with a scoreboard check or SVA. Sample actual DUT/monitor behavior, never stimulus knobs alone.
