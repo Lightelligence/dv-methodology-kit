@@ -426,6 +426,108 @@ class TestClusterRegression(unittest.TestCase):
             self.assertEqual(b2["count"], 1)
             self.assertEqual(b2["classification"], "Infra")
 
+    def test_catches_fake_pass_flaky_fsdb_rep_baseline_diff_and_strict(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            # 1. Clean passing seed 1 of eth_smoke_test
+            p1 = root / "sys_tb__vcs__eth_smoke_test__1"
+            p1.mkdir()
+            (p1 / "stdout.log").write_text(
+                "Command: simv +ntb_random_seed=1 +UVM_TESTNAME=eth_smoke_test\n"
+                "UVM_INFO @ 10ns: reporter [RNTST] running\n"
+                "UVM_ERROR : 0\nUVM_FATAL : 0\n"
+                "$finish at simulation time 500ns\n** TEST PASSED **\n",
+                encoding="utf-8",
+            )
+            (p1 / "stdout.log.pass").write_text("ok\n", encoding="utf-8")
+
+            # 2. Fake pass WITH .pass sibling (0ns finish + 0 transactions checked) -> MUST be SUSPECT_PASS
+            fp = root / "sys_tb__vcs__fake_pass_test__1"
+            fp.mkdir()
+            (fp / "stdout.log").write_text(
+                "Command: simv +ntb_random_seed=1 +UVM_TESTNAME=fake_pass_test\n"
+                "UVM_INFO @ 0ns: scb [SCB] 0 transactions checked\n"
+                "UVM_ERROR : 0\nUVM_FATAL : 0\n"
+                "$finish at simulation time 0ns\n** TEST PASSED **\n",
+                encoding="utf-8",
+            )
+            (fp / "stdout.log.pass").write_text("ok\n", encoding="utf-8")
+
+            # 3. Failing seed 2 of eth_smoke_test (larger log, but HAS waves.fsdb)
+            f2 = root / "sys_tb__vcs__eth_smoke_test__2"
+            f2.mkdir()
+            (f2 / "stdout.log").write_text(
+                "Command: simv +ntb_random_seed=2 +UVM_TESTNAME=eth_smoke_test\n"
+                + ("pad " * 100) + "\n"
+                "UVM_ERROR hw/dv/scb.sv(40) @ 300ns: uvm_test_top.env.scb [MIS] exp=0x1 got=0x2\n"
+                "UVM_ERROR : 1\n",
+                encoding="utf-8",
+            )
+            (f2 / "waves.fsdb").write_bytes(b"FSDB_MOCK_DATA")
+
+            # 4. Failing seed 3 of eth_smoke_test (smaller log, NO waves.fsdb)
+            f3 = root / "sys_tb__vcs__eth_smoke_test__3"
+            f3.mkdir()
+            (f3 / "stdout.log").write_text(
+                "Command: simv +ntb_random_seed=3 +UVM_TESTNAME=eth_smoke_test\n"
+                "UVM_ERROR hw/dv/scb.sv(40) @ 310ns: uvm_test_top.env.scb [MIS] exp=0x3 got=0x4\n"
+                "UVM_ERROR : 1\n",
+                encoding="utf-8",
+            )
+
+            # Previous baseline report with 1 old resolved signature and 100% pass rate
+            baseline = root / "prev_triage.json"
+            baseline.write_text(
+                json.dumps({
+                    "summary": {"total": 2, "passed": 2},
+                    "clusters": [{"signature": "runtime_uvm|UVM_ERROR|old.sv:1|old bug", "count": 1}],
+                }),
+                encoding="utf-8",
+            )
+
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(CLUSTER_SCRIPT),
+                    "--root",
+                    str(root),
+                    "--baseline",
+                    str(baseline),
+                    "--strict",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 1)
+            res = json.loads(proc.stdout)
+            self.assertEqual(res["summary"]["total"], 4)
+            self.assertEqual(res["summary"]["passed"], 1)
+            self.assertEqual(res["summary"]["suspect_passed"], 1)
+            self.assertEqual(res["summary"]["failed"], 2)
+            self.assertEqual(res["summary"]["pass_rate_pct"], 25.0)
+
+            # Suspect pass captured cleanly with wave-inspector routing
+            self.assertEqual(res["suspect_passes"][0]["run_name"], "sys_tb__vcs__fake_pass_test__1")
+            self.assertIn("wave-inspector", res["suspect_passes"][0]["recommended_specialists"])
+
+            # Flaky multi-seed detection on eth_smoke_test
+            self.assertEqual(len(res["flaky_tests"]), 1)
+            self.assertEqual(res["flaky_tests"][0]["test"], "eth_smoke_test")
+            self.assertEqual(res["flaky_tests"][0]["passed_count"], 1)
+            self.assertEqual(res["flaky_tests"][0]["failed_count"], 2)
+
+            # representative = smallest log (f3), fsdb_representative = smallest with FSDB (f2)
+            b1 = res["clusters"][0]
+            self.assertEqual(b1["representative"]["run_name"], "sys_tb__vcs__eth_smoke_test__3")
+            self.assertEqual(b1["fsdb_representative"]["run_name"], "sys_tb__vcs__eth_smoke_test__2")
+
+            # Baseline diff
+            bdiff = res["baseline_diff"]
+            self.assertEqual(bdiff["pass_rate_delta_pct"], -75.0)
+            self.assertEqual(bdiff["new_bucket_count"], 1)
+            self.assertEqual(bdiff["resolved_bucket_count"], 1)
+
 
 class TestCheckDvDiff(unittest.TestCase):
     def test_clean_uvm_and_sva_files_pass_strict_warnings(self) -> None:
