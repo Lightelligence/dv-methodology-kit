@@ -566,6 +566,62 @@ class TestClassifyDiff(unittest.TestCase):
             self.assertIn("removed_uvm_error_or_fatal", hit_kinds)
             self.assertIn("added_force", hit_kinds)
 
+    def test_ignores_comments_catches_downgrade_catcher_perf_and_strict(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            subprocess.run(["git", "-C", str(repo), "init", "-b", "main"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(repo), "config", "user.email", "t@example.com"], check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "user.name", "T"], check=True)
+
+            (repo / "hw" / "dv").mkdir(parents=True)
+            (repo / "dv" / "perf" / "ucie" / "evidence").mkdir(parents=True)
+            scb = repo / "hw" / "dv" / "scb.sv"
+            scb.write_text(
+                "class my_scb extends uvm_scoreboard;\n"
+                "  task chk();\n"
+                "    `uvm_error(\"SCB\", \"bad\")\n"
+                "  endtask\n"
+                "endclass\n",
+                encoding="utf-8",
+            )
+            plan = repo / "dv" / "perf" / "ucie" / "plan.json"
+            plan.write_text("{}\n", encoding="utf-8")
+            ev = repo / "dv" / "perf" / "ucie" / "evidence" / "run1.json"
+            ev.write_text("{}\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+            subprocess.run(["git", "-C", str(repo), "commit", "-m", "init"], check=True, capture_output=True)
+
+            # Downgrade uvm_error -> uvm_warning, add report catcher, add benign comment mentioning force
+            scb.write_text(
+                "class my_scb extends uvm_scoreboard;\n"
+                "  // Do not force signals here\n"
+                "  uvm_report_catcher my_catcher;\n"
+                "  task chk();\n"
+                "    `uvm_warning(\"SCB\", \"bad\")\n"
+                "  endtask\n"
+                "endclass\n",
+                encoding="utf-8",
+            )
+            plan.write_text('{"changed": true}\n', encoding="utf-8")
+            ev.write_text('{"tampered": true}\n', encoding="utf-8")
+
+            proc = subprocess.run(
+                [sys.executable, str(CLASSIFY_SCRIPT), "--repo", str(repo), "--strict"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 1)
+            res = json.loads(proc.stdout)
+            hit_kinds = {h["kind"] for h in res["checker_risk_hits"]}
+            self.assertNotIn("added_force", hit_kinds)
+            self.assertIn("downgraded_uvm_error", hit_kinds)
+            self.assertIn("added_report_catcher_or_override", hit_kinds)
+            flag_kinds = {f["kind"] for f in res["boundary_flags"]}
+            self.assertIn("perf_governance", flag_kinds)
+            self.assertIn("perf_evidence", flag_kinds)
+            self.assertIn("dv-perf-review", res["recommended_specialists"])
+
 
 class TestAuditTestplan(unittest.TestCase):
     def test_detects_duplicates_gaps_blocking_ambiguity_and_unregistered_tests(self) -> None:
