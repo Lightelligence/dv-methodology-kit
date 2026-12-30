@@ -1111,6 +1111,115 @@ class TestSummarizeCoverage(unittest.TestCase):
             self.assertEqual(len(res["el_audit"]["vc_formal_syntax_risks"]), 1)
             self.assertEqual(res["el_audit"]["vc_formal_syntax_risks"][0]["file"], "cov_bad.el")
 
+    def test_anti_fake_coverage_waiver_inflation_el_hygiene_baseline_and_strict(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            waived = root / "waived"
+            unwaived = root / "unwaived"
+            el_dir = root / "cov_el"
+            waived.mkdir()
+            unwaived.mkdir()
+            el_dir.mkdir()
+
+            (waived / "dashboard.txt").write_text(
+                "Dashboard\n"
+                "Total Coverage Summary\n"
+                "SCORE  LINE   COND   TOGGLE FSM    BRANCH ASSERT GROUP\n"
+                " 90.00  88.00  92.00  85.00  90.00  91.00 100.00  94.00\n",
+                encoding="utf-8",
+            )
+            (unwaived / "dashboard.txt").write_text(
+                "Dashboard\n"
+                "Total Coverage Summary\n"
+                "SCORE  LINE   COND   TOGGLE FSM    BRANCH ASSERT GROUP\n"
+                " 75.00  68.00  90.00  85.00  90.00  90.00 100.00  94.00\n",
+                encoding="utf-8",
+            )
+            (waived / "groups.txt").write_text(
+                "Testbench Group List\n"
+                "Total groups in report: 2\n"
+                "SCORE  INSTANCES WEIGHT GOAL   AT LEAST PER INSTANCE AUTO BIN MAX PRINT MISSING MERGE INSTANCES COMMENT NAME\n"
+                "--     --        1      100    1        0            1024         64                            pkg::never_sampled_cg\n"
+                " 0.00   0.00     1      100    1        1            64           64            1               pkg::zero_hit_cg\n",
+                encoding="utf-8",
+            )
+            (waived / "asserts.txt").write_text(
+                "Summary for Assertions\n"
+                "Total Number        10  100.00\n"
+                "Without Attempts     2   20.00\n"
+                "Failure              0    0.00\n"
+                "-------------------------------------------------------------------------------\n"
+                "Summary for Cover Properties\n"
+                "Total Number         5  100.00\n"
+                "Uncovered            1   20.00\n",
+                encoding="utf-8",
+            )
+            (el_dir / "custom_exclude.f").write_text("./cov_rules.el\n", encoding="utf-8")
+            (el_dir / "cov_rules.el").write_text(
+                'CHECKSUM: "11 22"\n'
+                "INSTANCE: top.dut.u_a\n"
+                'ANNOTATION: "lwang: tied-off mode_sel==0 in rtl/u_a.sv:44"\n'
+                'Block 1 "dead branch"\n'
+                'ANNOTATION: "TBD"\n'
+                'Branch 2 "missing justification"\n'
+                "Assert top.dut.a_proto_req\n",
+                encoding="utf-8",
+            )
+
+            baseline = root / "prev_cov.json"
+            baseline.write_text(
+                json.dumps({"coverage": {"dashboard": {"total_summary": {"line": 92.0, "score": 91.0}}}}),
+                encoding="utf-8",
+            )
+
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(SUMMARIZE_COV_SCRIPT),
+                    "--report-dir",
+                    str(waived),
+                    "--unwaived-report-dir",
+                    str(unwaived),
+                    "--max-waiver-inflation",
+                    "10.0",
+                    "--baseline",
+                    str(baseline),
+                    "--el-dir",
+                    str(el_dir),
+                    "--min-line",
+                    "90.0",
+                    "--strict",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 1)
+            res = json.loads(proc.stdout)
+            cov = res["coverage"]
+            el = res["el_audit"]
+
+            # Anti-fake-coverage flags
+            flags = " | ".join(cov["fake_coverage_flags"])
+            self.assertIn("unattempted_assertions", flags)
+            self.assertIn("uncovered_cover_properties", flags)
+            self.assertIn("unsampled_or_uninstantiated_groups", flags)
+            self.assertIn("zero_score_groups", flags)
+            self.assertEqual(cov["groups"]["unscored_names"], ["pkg::never_sampled_cg"])
+            self.assertEqual(cov["groups"]["zero_score_names"], ["pkg::zero_hit_cg"])
+
+            # Waiver inflation (line: 88 - 68 = +20% > 10% limit)
+            self.assertEqual(cov["waiver_inflation"]["metrics"]["line"]["inflation_pct"], 20.0)
+            self.assertTrue(any(e["metric"] == "line" for e in cov["waiver_inflation"]["exceeded"]))
+
+            # Baseline regression (line: 88 < 92) and threshold failure (88 < 90)
+            self.assertTrue(any(r["metric"] == "line" for r in cov["baseline_diff"]["regressions"]))
+            self.assertEqual(cov["threshold_failures"][0]["metric"], "line")
+
+            # .el hygiene: Branch 2 ("TBD") + Assert (missing annotation) flagged; Block 1 valid
+            self.assertEqual(el["assertion_exclusion_count"], 1)
+            self.assertEqual(el["unjustified_exclusion_count"], 2)
+
 
 class TestPluginManifests(unittest.TestCase):
     def test_plugin_manifest_follows_antigravity_strict_rules(self) -> None:

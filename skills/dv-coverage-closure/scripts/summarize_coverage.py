@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Deterministic URG coverage report and `.el` exclusion summarizer.
+"""Deterministic URG coverage report, anti-fake-coverage, and `.el` exclusion auditor.
 
 Parses Synopsys URG text report directories (`dashboard.txt`, `modlist.txt`,
 `hierarchy.txt`, `groups.txt`, `asserts.txt`, and optional `summary.json`)
-and/or `.el` exclusion directories (`*.el` + `coverage_top_exclude.f`) into
-compact JSON suitable for coverage closure triage.
+and/or `.el` exclusion directories (`*.el` + exclusion manifest) into compact
+JSON, checking waiver inflation (`--unwaived-report-dir`), baseline coverage
+regressions (`--baseline`), anti-fake-coverage flags, `.el` justification
+hygiene, and optional minimum thresholds (`--min-*` + `--strict`).
 
 Pure Python 3 standard library only. Never invokes `urg` or any EDA tool.
 """
@@ -20,13 +22,11 @@ from typing import Any
 
 NUM_OR_DASH = r"(?:\d+(?:\.\d+)?|--)"
 
-# 7 numeric/-- columns + name (modlist.txt, hierarchy.txt, dashboard top-level instances)
 SEVEN_COL_ROW_RE = re.compile(
     rf"^\s*({NUM_OR_DASH})\s+({NUM_OR_DASH})\s+({NUM_OR_DASH})\s+"
     rf"({NUM_OR_DASH})\s+({NUM_OR_DASH})\s+({NUM_OR_DASH})\s+"
     rf"({NUM_OR_DASH})\s+(\S.*)$"
 )
-# 8 numeric/-- columns (dashboard Total Coverage Summary: SCORE..GROUP)
 EIGHT_COL_NUM_RE = re.compile(
     rf"^\s*({NUM_OR_DASH})\s+({NUM_OR_DASH})\s+({NUM_OR_DASH})\s+"
     rf"({NUM_OR_DASH})\s+({NUM_OR_DASH})\s+({NUM_OR_DASH})\s+"
@@ -45,6 +45,16 @@ ASSERT_SUMMARY_ROW_RE = re.compile(
 )
 ASSERT_DETAIL_ROW_RE = re.compile(
     r"^\s*(\S+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s*$"
+)
+
+EL_DIRECTIVE_RE = re.compile(
+    r"^\s*(Block|Branch|Condition|Toggle|Fsm|Assert|Line)\b(.*)$",
+    re.IGNORECASE,
+)
+EL_ANNOTATION_RE = re.compile(r'^\s*ANNOTATION:\s*"([^"]*)"')
+WEAK_ANNOTATION_RE = re.compile(
+    r"^(?:$|tbd|todo|none|n/?a|waive|waived|exclude|excluded|ok|yes|dead|\?+|-+)$",
+    re.IGNORECASE,
 )
 
 TB_NOISE_PATTERNS = (
@@ -204,7 +214,6 @@ def parse_seven_col_list(
         }
         rows.append(row)
 
-    # Keep only rows that have a numeric value for the requested metric and < 100.0
     scored = [r for r in rows if r.get(metric) is not None]
     incomplete = [r for r in scored if (r[metric] or 0.0) < 100.0]
     incomplete.sort(key=lambda r: (r[metric], r["name"]))
@@ -221,7 +230,8 @@ def parse_groups(path: Path, top_n: int, name_filter: str | None) -> dict[str, A
     lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     total_reported: int | None = None
     in_table = False
-    unscored = 0
+    unscored_names: list[str] = []
+    zero_score_names: list[str] = []
     scored_rows: list[dict[str, Any]] = []
     for line in lines:
         s = line.strip()
@@ -242,16 +252,21 @@ def parse_groups(path: Path, top_n: int, name_filter: str | None) -> dict[str, A
         if name_filter and name_filter.lower() not in name.lower():
             continue
         if score is None:
-            unscored += 1
+            unscored_names.append(name)
             continue
+        if score == 0.0:
+            zero_score_names.append(name)
         scored_rows.append({"name": name, "score": score, "inst_score": inst_score})
 
     incomplete = [r for r in scored_rows if r["score"] < 100.0]
     incomplete.sort(key=lambda r: (r["score"], r["name"]))
     return {
-        "total_reported": total_reported if total_reported is not None else len(scored_rows) + unscored,
+        "total_reported": total_reported if total_reported is not None else len(scored_rows) + len(unscored_names),
         "scored_count": len(scored_rows),
-        "unscored_dash_count": unscored,
+        "unscored_dash_count": len(unscored_names),
+        "unscored_names": unscored_names[:top_n],
+        "zero_score_count": len(zero_score_names),
+        "zero_score_names": zero_score_names[:top_n],
         "below_100_count": len(incomplete),
         "worst": incomplete[:top_n],
     }
@@ -279,7 +294,7 @@ def parse_asserts(path: Path, top_n: int, name_filter: str | None) -> dict[str, 
         if s.startswith("Assertions Failure:") or s.startswith("Assertions Failed:"):
             section = "assert_fail"
             continue
-        if s.startswith("Assertions Success:") or s.startswith("Assertions Incomplete:") or s.startswith("Assertions Excluded:") or s.startswith("Detail Report for Cover Properties"):
+        if s.startswith(("Assertions Success:", "Assertions Incomplete:", "Assertions Excluded:", "Detail Report for Cover Properties")):
             section = ""
             continue
         if s.startswith("---"):
@@ -324,13 +339,25 @@ def parse_asserts(path: Path, top_n: int, name_filter: str | None) -> dict[str, 
     }
 
 
-def audit_el_dir(el_dir: Path) -> dict[str, Any]:
+def _resolve_manifest(el_dir: Path, manifest_override: Path | None) -> Path | None:
+    if manifest_override is not None:
+        return manifest_override
+    default = el_dir / "coverage_top_exclude.f"
+    if default.is_file():
+        return default
+    f_files = sorted(el_dir.glob("*.f"))
+    if len(f_files) == 1:
+        return f_files[0]
+    return None
+
+
+def audit_el_dir(el_dir: Path, manifest_override: Path | None = None) -> dict[str, Any]:
     el_files = sorted(el_dir.glob("*.el"))
-    manifest_path = el_dir / "coverage_top_exclude.f"
+    manifest_path = _resolve_manifest(el_dir, manifest_override)
     manifest_entries: list[str] = []
     manifest_missing: list[str] = []
 
-    if manifest_path.is_file():
+    if manifest_path is not None and manifest_path.is_file():
         for raw in manifest_path.read_text(encoding="utf-8", errors="replace").splitlines():
             s = raw.strip()
             if not s or s.startswith("#") or s.startswith("//"):
@@ -342,21 +369,25 @@ def audit_el_dir(el_dir: Path) -> dict[str, Any]:
 
     manifest_set = set(manifest_entries)
     vc_formal_syntax_risks: list[dict[str, Any]] = []
+    unjustified_exclusions: list[dict[str, Any]] = []
+    assertion_exclusions: list[dict[str, Any]] = []
     files_summary: list[dict[str, Any]] = []
     unlisted_files: list[str] = []
 
     for ef in el_files:
         raw_lines = ef.read_text(encoding="utf-8", errors="replace").splitlines()
-        # Ignore comment lines (// or #) so header documentation explaining VC_COV_UNR is not flagged
-        code_text = "\n".join(
-            ln for ln in raw_lines if not ln.lstrip().startswith(("//", "#"))
-        )
+        code_lines = [
+            (lineno, ln)
+            for lineno, ln in enumerate(raw_lines, 1)
+            if not ln.lstrip().startswith(("//", "#"))
+        ]
+        code_text = "\n".join(ln for _, ln in code_lines)
         checksum_cnt = len(re.findall(r"^\s*CHECKSUM:", code_text, re.M))
         instance_cnt = len(re.findall(r"^\s*INSTANCE:", code_text, re.M))
         module_cnt = len(re.findall(r"^\s*MODULE:", code_text, re.M))
         vc_unr_hits = len(re.findall(r'^\s*ANNOTATION:\s*"VC_COV_UNR"', code_text, re.M))
-        in_manifest = ef.name in manifest_set if manifest_path.is_file() else None
-        if manifest_path.is_file() and ef.name not in manifest_set:
+        in_manifest = ef.name in manifest_set if (manifest_path and manifest_path.is_file()) else None
+        if manifest_path and manifest_path.is_file() and ef.name not in manifest_set:
             unlisted_files.append(ef.name)
         if vc_unr_hits > 0:
             vc_formal_syntax_risks.append(
@@ -364,9 +395,45 @@ def audit_el_dir(el_dir: Path) -> dict[str, Any]:
                     "file": ef.name,
                     "vc_cov_unr_annotations": vc_unr_hits,
                     "has_instance_or_module_header": (instance_cnt + module_cnt) > 0,
-                    "warning": "VC Formal ANNOTATION: \"VC_COV_UNR\" without URG INSTANCE/MODULE headers causes URG syntax errors.",
+                    "warning": 'VC Formal ANNOTATION: "VC_COV_UNR" without URG INSTANCE/MODULE headers causes URG syntax errors.',
                 }
             )
+
+        # Audit individual exclusion directives for missing/placeholder ANNOTATION and Assert exclusions
+        pending_annotation: str | None = None
+        for lineno, ln in code_lines:
+            s = ln.strip()
+            if not s:
+                continue
+            if s.startswith(("CHECKSUM:", "INSTANCE:", "MODULE:")):
+                pending_annotation = None
+                continue
+            am = EL_ANNOTATION_RE.match(ln)
+            if am:
+                pending_annotation = am.group(1).strip()
+                continue
+            dm = EL_DIRECTIVE_RE.match(ln)
+            if dm:
+                kind = dm.group(1)
+                rest = dm.group(2).strip()
+                if kind.lower() == "assert":
+                    assertion_exclusions.append(
+                        {"file": ef.name, "line": lineno, "directive": f"{kind} {rest}"[:120]}
+                    )
+                # Check inline quoted reason or preceding ANNOTATION
+                inline_q = re.search(r'"([^"]*)"', rest)
+                reason = pending_annotation if pending_annotation is not None else (inline_q.group(1).strip() if inline_q else "")
+                if not reason or WEAK_ANNOTATION_RE.match(reason):
+                    unjustified_exclusions.append(
+                        {
+                            "file": ef.name,
+                            "line": lineno,
+                            "kind": kind,
+                            "reason_found": reason or "<missing>",
+                        }
+                    )
+                pending_annotation = None
+
         files_summary.append(
             {
                 "file": ef.name,
@@ -379,15 +446,94 @@ def audit_el_dir(el_dir: Path) -> dict[str, Any]:
 
     return {
         "el_dir": str(el_dir),
-        "manifest_found": manifest_path.is_file(),
+        "manifest_found": bool(manifest_path and manifest_path.is_file()),
+        "manifest_file": str(manifest_path) if manifest_path else None,
         "manifest_entry_count": len(manifest_entries),
         "manifest_missing_files": manifest_missing,
         "el_file_count": len(el_files),
         "unlisted_el_files": unlisted_files,
         "vc_formal_syntax_risks": vc_formal_syntax_risks,
+        "unjustified_exclusion_count": len(unjustified_exclusions),
+        "unjustified_exclusions": unjustified_exclusions[:30],
+        "assertion_exclusion_count": len(assertion_exclusions),
+        "assertion_exclusions": assertion_exclusions[:30],
         "total_checksum_blocks": sum(f["checksum_blocks"] for f in files_summary),
         "files": files_summary,
     }
+
+
+def _compute_waiver_inflation(
+    waived_summary: dict[str, float | None],
+    unwaived_dir: Path,
+    max_inflation: float | None = None,
+) -> dict[str, Any]:
+    raw_dash = parse_dashboard(unwaived_dir / "dashboard.txt")
+    raw_sum = raw_dash.get("total_summary") or {}
+    metrics: dict[str, dict[str, float]] = {}
+    exceeded: list[dict[str, Any]] = []
+    for k, wv in waived_summary.items():
+        rv = raw_sum.get(k)
+        if wv is None or rv is None:
+            continue
+        delta = round(wv - rv, 4)
+        metrics[k] = {"unwaived": rv, "waived": wv, "inflation_pct": delta}
+        if max_inflation is not None and delta > max_inflation:
+            exceeded.append({"metric": k, "inflation_pct": delta, "limit_pct": max_inflation})
+    return {
+        "unwaived_report_dir": str(unwaived_dir),
+        "metrics": metrics,
+        "max_inflation_limit_pct": max_inflation,
+        "exceeded": exceeded,
+    }
+
+
+def _compute_baseline_diff(
+    current_summary: dict[str, float | None],
+    baseline_path: Path,
+) -> dict[str, Any]:
+    base = json.loads(baseline_path.read_text(encoding="utf-8"))
+    base_sum = (base.get("coverage") or {}).get("dashboard", {}).get("total_summary") or base.get("total_summary") or {}
+    deltas: dict[str, dict[str, float]] = {}
+    regressions: list[dict[str, Any]] = []
+    for k, cv in current_summary.items():
+        bv = base_sum.get(k)
+        if cv is None or bv is None:
+            continue
+        d = round(cv - float(bv), 4)
+        deltas[k] = {"baseline": float(bv), "current": cv, "delta": d}
+        if d < 0.0:
+            regressions.append({"metric": k, "baseline": float(bv), "current": cv, "delta": d})
+    return {
+        "baseline_file": str(baseline_path),
+        "metrics": deltas,
+        "regression_count": len(regressions),
+        "regressions": regressions,
+    }
+
+
+def _evaluate_fake_coverage_flags(cov_out: dict[str, Any]) -> list[str]:
+    flags: list[str] = []
+    asserts = cov_out.get("assertions") or {}
+    asum = asserts.get("assertion_summary") or {}
+    csum = asserts.get("cover_property_summary") or {}
+    fail_n = max(asserts.get("failed_count", 0), (asum.get("failure") or {}).get("count", 0))
+    if fail_n > 0:
+        flags.append(f"assertion_failures: {fail_n} assertion(s) failed")
+    no_att = (asum.get("without_attempts") or {}).get("count", 0)
+    if no_att > 0:
+        flags.append(f"unattempted_assertions: {no_att} assertion(s) had zero attempts (vacuous pass risk)")
+    cov_uncov = (csum.get("uncovered") or {}).get("count", 0)
+    if cov_uncov > 0:
+        flags.append(f"uncovered_cover_properties: {cov_uncov} cover property(ies) uncovered")
+
+    groups = cov_out.get("groups") or {}
+    if groups.get("unscored_dash_count", 0) > 0:
+        flags.append(
+            f"unsampled_or_uninstantiated_groups: {groups['unscored_dash_count']} group(s) scored '--'"
+        )
+    if groups.get("zero_score_count", 0) > 0:
+        flags.append(f"zero_score_groups: {groups['zero_score_count']} group(s) scored 0.00%")
+    return flags
 
 
 def summarize_coverage(
@@ -397,6 +543,12 @@ def summarize_coverage(
     top_n: int,
     name_filter: str | None,
     include_tb: bool,
+    *,
+    manifest_override: Path | None = None,
+    unwaived_report_dir: Path | None = None,
+    max_waiver_inflation: float | None = None,
+    baseline_path: Path | None = None,
+    min_thresholds: dict[str, float] | None = None,
 ) -> dict[str, Any]:
     result: dict[str, Any] = {}
 
@@ -443,20 +595,42 @@ def summarize_coverage(
         if asserts.is_file():
             cov_out["assertions"] = parse_asserts(asserts, top_n=top_n, name_filter=name_filter)
 
+        cov_out["fake_coverage_flags"] = _evaluate_fake_coverage_flags(cov_out)
+
+        tot_sum = (cov_out.get("dashboard") or {}).get("total_summary") or {}
+        if unwaived_report_dir is not None and (unwaived_report_dir / "dashboard.txt").is_file():
+            cov_out["waiver_inflation"] = _compute_waiver_inflation(
+                tot_sum, unwaived_report_dir, max_inflation=max_waiver_inflation
+            )
+        if baseline_path is not None:
+            cov_out["baseline_diff"] = _compute_baseline_diff(tot_sum, baseline_path)
+
+        if min_thresholds:
+            tfails: list[dict[str, Any]] = []
+            for mk, mval in sorted(min_thresholds.items()):
+                cur = tot_sum.get(mk)
+                if cur is None or cur < mval:
+                    tfails.append({"metric": mk, "actual": cur, "min_required": mval})
+            cov_out["threshold_failures"] = tfails
+
         result["coverage"] = cov_out
 
     if el_dir is not None:
-        result["el_audit"] = audit_el_dir(el_dir)
+        result["el_audit"] = audit_el_dir(el_dir, manifest_override=manifest_override)
 
     return result
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
-        description="Summarize URG coverage text reports and audit `.el` exclusion directories into compact JSON."
+        description="Summarize URG coverage text reports, check anti-fake-coverage flags, and audit `.el` exclusion directories."
     )
     ap.add_argument("--report-dir", help="Path to URG text report directory (containing dashboard.txt, etc.)")
-    ap.add_argument("--el-dir", help="Optional path to `.el` exclusion directory (e.g. sys/tb/coverage)")
+    ap.add_argument("--unwaived-report-dir", help="Optional raw unwaived URG report directory to compute waiver inflation")
+    ap.add_argument("--max-waiver-inflation", type=float, default=None, help="Max allowed waiver score inflation (percentage points)")
+    ap.add_argument("--baseline", help="Optional previous summarize_coverage.py JSON to detect coverage regressions")
+    ap.add_argument("--el-dir", help="Optional path to `.el` exclusion directory")
+    ap.add_argument("--exclude-manifest", help="Optional explicit exclusion manifest file (defaults to coverage_top_exclude.f)")
     ap.add_argument(
         "--metric",
         default="score",
@@ -465,10 +639,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     ap.add_argument("--top", type=int, default=15, help="Max worst entries per section (default: 15)")
     ap.add_argument("--filter", dest="name_filter", help="Case-insensitive substring filter for module/group/assertion names")
+    ap.add_argument("--include-tb", action="store_true", help="Include UVM/VIP/TB package entries in worst module rankings")
+    for m_name in ("score", "line", "cond", "toggle", "fsm", "branch", "assert", "group"):
+        ap.add_argument(f"--min-{m_name}", type=float, default=None, help=f"Minimum required {m_name} coverage percent")
     ap.add_argument(
-        "--include-tb",
+        "--strict",
         action="store_true",
-        help="Include UVM/VIP/TB package entries in worst module rankings (filtered out by default)",
+        help="Exit 1 on threshold failures, assertion failures, baseline regressions, waiver inflation breach, or .el hygiene errors",
     )
     args = ap.parse_args(argv)
 
@@ -480,10 +657,31 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"error": f"Report directory not found: {report_dir}"}), file=sys.stderr)
         return 2
 
+    unwaived_dir = Path(args.unwaived_report_dir) if args.unwaived_report_dir else None
+    if unwaived_dir is not None and not (unwaived_dir / "dashboard.txt").is_file():
+        print(json.dumps({"error": f"Unwaived dashboard.txt not found under: {unwaived_dir}"}), file=sys.stderr)
+        return 2
+
+    baseline_path = Path(args.baseline) if args.baseline else None
+    if baseline_path is not None and not baseline_path.is_file():
+        print(json.dumps({"error": f"Baseline summary file not found: {baseline_path}"}), file=sys.stderr)
+        return 2
+
     el_dir = Path(args.el_dir) if args.el_dir else None
     if el_dir is not None and not el_dir.is_dir():
         print(json.dumps({"error": f"Exclusion directory not found: {el_dir}"}), file=sys.stderr)
         return 2
+
+    manifest_override = Path(args.exclude_manifest) if args.exclude_manifest else None
+    if manifest_override is not None and not manifest_override.is_file():
+        print(json.dumps({"error": f"Exclude manifest not found: {manifest_override}"}), file=sys.stderr)
+        return 2
+
+    min_thresholds: dict[str, float] = {}
+    for m_name in ("score", "line", "cond", "toggle", "fsm", "branch", "assert", "group"):
+        v = getattr(args, f"min_{m_name}")
+        if v is not None:
+            min_thresholds[m_name] = v
 
     out = summarize_coverage(
         report_dir=report_dir,
@@ -492,8 +690,29 @@ def main(argv: list[str] | None = None) -> int:
         top_n=max(1, args.top),
         name_filter=args.name_filter,
         include_tb=args.include_tb,
+        manifest_override=manifest_override,
+        unwaived_report_dir=unwaived_dir,
+        max_waiver_inflation=args.max_waiver_inflation,
+        baseline_path=baseline_path,
+        min_thresholds=min_thresholds or None,
     )
     print(json.dumps(out, indent=2, ensure_ascii=False))
+
+    if args.strict:
+        cov = out.get("coverage") or {}
+        el = out.get("el_audit") or {}
+        assert_fail = any(f.startswith("assertion_failures:") for f in cov.get("fake_coverage_flags") or [])
+        if (
+            assert_fail
+            or bool(cov.get("threshold_failures"))
+            or bool((cov.get("baseline_diff") or {}).get("regressions"))
+            or bool((cov.get("waiver_inflation") or {}).get("exceeded"))
+            or bool(el.get("vc_formal_syntax_risks"))
+            or bool(el.get("manifest_missing_files"))
+            or bool(el.get("unjustified_exclusions"))
+            or bool(el.get("assertion_exclusions"))
+        ):
+            return 1
     return 0
 
 
