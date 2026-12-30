@@ -342,9 +342,15 @@ class TestCheckDvDiff(unittest.TestCase):
                 "`define CLEAN_SEQ_SVH\n"
                 "class clean_dv_seq extends uvm_sequence;\n"
                 "  `uvm_object_utils(clean_dv_seq)\n"
+                "  `uvm_object_new\n"
+                "  task pre_start();\n"
+                "    `uvm_info(\"SEQ\", $sformatf(\"jitter=%0d\", $urandom_range(0, 3)), UVM_LOW)\n"
+                "  endtask\n"
                 "  task body();\n"
                 "    // Comment mentioning req.randomize(); and force dut.sig = 1'b0;\n"
                 "    if (!uvm_config_db#(int)::get(null, \"\", \"cfg\", cfg)) `uvm_fatal(\"CFG\", \"missing\")\n"
+                "    `DV_CHECK_RANDOMIZE_FATAL(req)\n"
+                "    `CMN_CHECK_RANDOMIZE_WITH_FATAL(req, { len == 4; })\n"
                 "    if (!req.randomize()) `uvm_fatal(\"RND\", \"fail\")\n"
                 "    if (sig === 1'bx) `uvm_error(\"X\", \"unknown\")\n"
                 "  endtask\n"
@@ -377,19 +383,23 @@ class TestCheckDvDiff(unittest.TestCase):
             self.assertTrue(res["summary"]["ok"])
             self.assertEqual(res["findings"], [])
 
-    def test_catches_uvm_sva_errors_and_warnings(self) -> None:
+    def test_catches_uvm_sva_lowrisc_errors_and_warnings(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             (root / "other_pkg.sv").write_text("package other_pkg; endpackage\n", encoding="utf-8")
             bad = root / "bad_dv.svh"
             bad.write_text(
                 "class bad_test extends uvm_test;\n"
+                "  task pre_body();\n"
+                "    $display(\"bad log\");\n"
+                "  endtask\n"
                 "  task run_phase(uvm_phase phase);\n"
                 "    uvm_config_db#(int)::get(this, \"\", \"cfg\", cfg);\n"
+                "    uvm_resource_db#(int)::set(\"*\", \"a\", 1);\n"
                 "    req.randomize();\n"
                 "    void'(req.randomize());\n"
-                "    if (sig == 1'bx) $display(\"bad\");\n"
-                "    x = $urandom_range(0, 10);\n"
+                "    assert(req.randomize());\n"
+                "    if (sig == 1'bx) `uvm_error(\"X\", $psprintf(\"v=%0d\", $random));\n"
                 "    #100ns;\n"
                 "    for (int i = 0; i < 4; i++) begin\n"
                 "      fork\n"
@@ -398,6 +408,7 @@ class TestCheckDvDiff(unittest.TestCase):
                 "    end\n"
                 "    disable fork;\n"
                 "  endtask\n"
+                "  covergroup cg; cp: coverpoint a { illegal_bins bad = {3}; } endgroup\n"
                 "endclass\n"
                 "module bad_sva(input logic clk, a, b);\n"
                 "  a_unb: assert property (@(posedge clk) a |-> ##[1:$] b);\n"
@@ -416,7 +427,10 @@ class TestCheckDvDiff(unittest.TestCase):
             for expected_err in (
                 "missing_uvm_factory_macro",
                 "unchecked_config_db_get",
+                "deprecated_config_api",
                 "unchecked_randomize",
+                "side_effect_in_assert",
+                "forbidden_system_task",
                 "x_equality_hazard",
                 "unbounded_sva_delay",
                 "sva_missing_disable_iff",
@@ -425,13 +439,33 @@ class TestCheckDvDiff(unittest.TestCase):
             for expected_warn in (
                 "missing_include_guard",
                 "unincluded_svh",
-                "urandom_rng_stability",
+                "display_in_uvm_class",
+                "pre_post_body_usage",
+                "illegal_bins_as_checker",
                 "hardcoded_time_delay",
                 "unguarded_disable_fork",
                 "fork_join_none_loop_capture",
                 "sva_missing_companion_cover",
             ):
                 self.assertIn(expected_warn, rules)
+
+    def test_skips_vendor_and_vip_paths_automatically(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            vip = root / "vendor" / "pcie_vip" / "vip_seq.sv"
+            vip.parent.mkdir(parents=True)
+            vip.write_text("class v extends uvm_test; task t(); assert(req.randomize()); endtask endclass\n", encoding="utf-8")
+            proc = subprocess.run(
+                [sys.executable, str(CHECK_DV_DIFF_SCRIPT), "--files", str(vip), "--strict-warnings"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
+            res = json.loads(proc.stdout)
+            self.assertEqual(res["summary"]["files"], 0)
+            self.assertEqual(res["summary"]["skipped_vendor"], 1)
+            self.assertEqual(res["findings"], [])
 
     def test_git_diff_catches_removed_checker_and_added_force(self) -> None:
         with tempfile.TemporaryDirectory() as td:

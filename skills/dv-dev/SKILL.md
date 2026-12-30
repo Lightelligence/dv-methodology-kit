@@ -22,21 +22,26 @@ Before writing code, inspect the local DV structure (prefer `soc-lsp` for System
    - **Scenarios covered** (positive, boundary, negative, reset/recovery) and actual DUT behavior coverpoints (never stimulus-only coverage).
    - **Checker Effectiveness Plan**: confirm no existing check is weakened, and state how any **new** scoreboard check or SVA will be proven to catch real faults (e.g., negative DV testcase / fault injection + companion SVA `cover property` hit > 0).
 
-## Step 2: Implement With Write-Time Guardrails (First-Pass Clean)
-Enforce these rules **while writing SV/UVM/SVA code** (aligned 1-to-1 with `check_dv_diff.py` so code passes pre-flight on the first try):
+## Step 2: Implement With Write-Time Guardrails (In-House Code Only, First-Pass Clean)
+> **Scope**: All coding style and static pre-flight rules below apply **strictly to in-house code** (never to vendor IP, commercial VIP, or `third_party/` code). Baseline style reference: [lowrisc-dv-style.md](./references/lowrisc-dv-style.md) (`lowRISC/style-guides` `DVCodingStyle.md` + `VerilogCodingStyle.md`).
+
+Enforce these rules **while writing in-house SV/UVM/SVA code** (aligned 1-to-1 with `check_dv_diff.py` so code passes pre-flight on the first try):
 
 **Mandatory Write-Time Rules (Zero-Error Contract):**
-- **Factory registration**: Every non-virtual UVM class (`uvm_test`, `uvm_sequence`, `uvm_component`, `uvm_scoreboard`, `uvm_monitor`, `uvm_driver`, `uvm_agent`, `uvm_env`) MUST include `` `uvm_component_utils `` or `` `uvm_object_utils `` (`_param_` for parameterized classes).
-- **Checked calls**: Always check return values of `.randomize()` and `uvm_config_db#(...)::get(...)` with `if (!...) \`uvm_fatal(...)` — **never** bare calls or `void'(...)`.
+- **Factory & macros (`dv_macros.svh` / `cmn_macros.svh`)**: Every non-virtual UVM class MUST register with `` `uvm_component_utils `` or `` `uvm_object_utils `` (`_param_` for parameterized classes), use `` `uvm_object_new `` / `` `uvm_component_new `` (no extra constructor args), and create objects via `type_id::create(...)`.
+- **Checked calls & zero side-effects in `assert()`**: Use `` `DV_CHECK_RANDOMIZE_FATAL `` / `` `CMN_CHECK_RANDOMIZE_FATAL `` or `if (!obj.randomize()) \`uvm_fatal(...)`, and check `uvm_config_db#(...)::get(...)` return values — **never** bare calls, `void'(...)`, or `assert(obj.randomize())` (assertions may be disabled!).
+- **ConfigDB & forbidden IEEE 1800 tasks**: Use `uvm_config_db` exclusively (never `uvm_resource_db` or deprecated `set_config_*`/`get_config_*`). Never use `$random`, `$dist_*`, `$psprintf` (use `$sformatf`), or `$srandom` (use `process::self().srandom()`).
 - **4-state X/Z comparisons**: Always use `===` / `!==` or `$isunknown(...)` against `'x`/`'z` literals — never 2-state `==` / `!=`.
 - **SVA safety**: Every `assert property` MUST have `disable iff (<rst>)` (or file-level `default disable iff`), bounded latency windows (`##[1:MAX]`, never `##[N:$]`), and a companion `cover property` for every implication (`|->` / `|=>`).
-- **Checker integrity**: Never delete or downgrade existing `` `uvm_error `` / `` `uvm_fatal `` / `assert property` / `$error` / `$fatal`, and never add `force`, `uvm_report_catcher`, `set_report_severity_override`, `UVM_NO_ACTION`, or `set_max_quit_count` without explicit approval.
-- **Headers, concurrency & hygiene**:
+- **Checker integrity**: Never delete or downgrade existing `` `uvm_error `` / `` `uvm_fatal `` / `assert property` / `$error` / `$fatal`, never rely on `illegal_bins` as a sole checker, and never add `force`, `uvm_report_catcher`, `set_report_severity_override`, `UVM_NO_ACTION`, or `set_max_quit_count` without explicit approval.
+- **Headers, sequences, logging & concurrency**:
   - Put `` `ifndef `` include guards on every new `.svh` and `` `include `` it in its owning package `.sv`.
+  - Use `pre_start()` / `post_start()` (not `pre_body()` / `post_body()`); inside UVM classes use `` `uvm_info `` / `` `uvm_error `` / `` `uvm_fatal `` instead of `$display`.
   - Wrap `disable fork;` inside an isolating `fork ... join` block; capture `for`-loop indices into `automatic` locals inside `fork ... join_none`.
-  - Preserve UVM RNG seed stability (avoid `$urandom`/`$random`) and avoid hardcoded `#Nns` wall-time delays (use clock-edge or event sync).
+  - Prefer clock-cycle or event sync over hardcoded `#Nns` delays for Emu/GLS portability, and anchor any chip-level/GLS backdoor probe on module I/O ports or anchored buffers (never internal nets/clocks/resets).
 
 Load the matching Layer 4 checklist for deeper domain rules when needed:
+- In-house style & naming baseline → [references/lowrisc-dv-style.md](./references/lowrisc-dv-style.md)
 - UVM DV testcases, sequences, monitors, drivers, or RAL → [checklists/uvm.md](../../checklists/uvm.md)
 - SVA properties, bind wrappers, or protocol assertions → [checklists/sva.md](../../checklists/sva.md)
 - Scoreboards, predictors, or end-of-test checkers → [checklists/scoreboard.md](../../checklists/scoreboard.md)
