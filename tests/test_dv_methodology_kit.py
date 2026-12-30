@@ -13,6 +13,7 @@ import unittest
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PARSE_SCRIPT = REPO_ROOT / "skills" / "dv-triage-debug" / "scripts" / "parse_vcs_log.py"
 CLUSTER_SCRIPT = REPO_ROOT / "skills" / "dv-regression-triage" / "scripts" / "cluster_regression.py"
+CHECK_DV_DIFF_SCRIPT = REPO_ROOT / "skills" / "dv-dev" / "scripts" / "check_dv_diff.py"
 CLASSIFY_SCRIPT = REPO_ROOT / "skills" / "dv-review" / "scripts" / "classify_diff.py"
 AUDIT_TESTPLAN_SCRIPT = REPO_ROOT / "skills" / "dv-spec-to-testplan" / "scripts" / "audit_testplan.py"
 SUMMARIZE_COV_SCRIPT = REPO_ROOT / "skills" / "dv-coverage-closure" / "scripts" / "summarize_coverage.py"
@@ -329,6 +330,148 @@ class TestClusterRegression(unittest.TestCase):
             self.assertEqual(b1["representative"]["run_name"], "sys_tb__vcs__eth_test__101")
             self.assertEqual(b2["count"], 1)
             self.assertEqual(b2["classification"], "Infra")
+
+
+class TestCheckDvDiff(unittest.TestCase):
+    def test_clean_uvm_and_sva_files_pass_strict_warnings(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            svh = root / "clean_seq.svh"
+            svh.write_text(
+                "`ifndef CLEAN_SEQ_SVH\n"
+                "`define CLEAN_SEQ_SVH\n"
+                "class clean_dv_seq extends uvm_sequence;\n"
+                "  `uvm_object_utils(clean_dv_seq)\n"
+                "  task body();\n"
+                "    // Comment mentioning req.randomize(); and force dut.sig = 1'b0;\n"
+                "    if (!uvm_config_db#(int)::get(null, \"\", \"cfg\", cfg)) `uvm_fatal(\"CFG\", \"missing\")\n"
+                "    if (!req.randomize()) `uvm_fatal(\"RND\", \"fail\")\n"
+                "    if (sig === 1'bx) `uvm_error(\"X\", \"unknown\")\n"
+                "  endtask\n"
+                "endclass\n"
+                "`endif\n",
+                encoding="utf-8",
+            )
+            pkg = root / "clean_pkg.sv"
+            pkg.write_text(
+                "package clean_pkg;\n"
+                "  `include \"clean_seq.svh\"\n"
+                "endpackage\n"
+                "module clean_sva(input logic clk, rst_n, req, ack);\n"
+                "  property p_req_ack;\n"
+                "    @(posedge clk) disable iff (!rst_n) req |-> ##[1:4] ack;\n"
+                "  endproperty\n"
+                "  a_req_ack: assert property (p_req_ack) else $error(\"timeout\");\n"
+                "  c_req_ack: cover property (p_req_ack);\n"
+                "endmodule\n",
+                encoding="utf-8",
+            )
+            proc = subprocess.run(
+                [sys.executable, str(CHECK_DV_DIFF_SCRIPT), "--files", str(svh), str(pkg), "--strict-warnings"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
+            res = json.loads(proc.stdout)
+            self.assertTrue(res["summary"]["ok"])
+            self.assertEqual(res["findings"], [])
+
+    def test_catches_uvm_sva_errors_and_warnings(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "other_pkg.sv").write_text("package other_pkg; endpackage\n", encoding="utf-8")
+            bad = root / "bad_dv.svh"
+            bad.write_text(
+                "class bad_test extends uvm_test;\n"
+                "  task run_phase(uvm_phase phase);\n"
+                "    uvm_config_db#(int)::get(this, \"\", \"cfg\", cfg);\n"
+                "    req.randomize();\n"
+                "    void'(req.randomize());\n"
+                "    if (sig == 1'bx) $display(\"bad\");\n"
+                "    x = $urandom_range(0, 10);\n"
+                "    #100ns;\n"
+                "    for (int i = 0; i < 4; i++) begin\n"
+                "      fork\n"
+                "        drive(i);\n"
+                "      join_none\n"
+                "    end\n"
+                "    disable fork;\n"
+                "  endtask\n"
+                "endclass\n"
+                "module bad_sva(input logic clk, a, b);\n"
+                "  a_unb: assert property (@(posedge clk) a |-> ##[1:$] b);\n"
+                "endmodule\n",
+                encoding="utf-8",
+            )
+            proc = subprocess.run(
+                [sys.executable, str(CHECK_DV_DIFF_SCRIPT), "--files", str(bad), "--strict"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 1)
+            res = json.loads(proc.stdout)
+            rules = {f["rule"] for f in res["findings"]}
+            for expected_err in (
+                "missing_uvm_factory_macro",
+                "unchecked_config_db_get",
+                "unchecked_randomize",
+                "x_equality_hazard",
+                "unbounded_sva_delay",
+                "sva_missing_disable_iff",
+            ):
+                self.assertIn(expected_err, rules)
+            for expected_warn in (
+                "missing_include_guard",
+                "unincluded_svh",
+                "urandom_rng_stability",
+                "hardcoded_time_delay",
+                "unguarded_disable_fork",
+                "fork_join_none_loop_capture",
+                "sva_missing_companion_cover",
+            ):
+                self.assertIn(expected_warn, rules)
+
+    def test_git_diff_catches_removed_checker_and_added_force(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            subprocess.run(["git", "-C", str(repo), "init", "-b", "main"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(repo), "config", "user.email", "t@example.com"], check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "user.name", "T"], check=True)
+            scb = repo / "my_scb.sv"
+            scb.write_text(
+                "class my_scb extends uvm_scoreboard;\n"
+                "  `uvm_component_utils(my_scb)\n"
+                "  task check_pkt();\n"
+                "    `uvm_error(\"SCB\", \"mismatch\")\n"
+                "  endtask\n"
+                "endclass\n",
+                encoding="utf-8",
+            )
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+            subprocess.run(["git", "-C", str(repo), "commit", "-m", "init"], check=True, capture_output=True)
+
+            scb.write_text(
+                "class my_scb extends uvm_scoreboard;\n"
+                "  `uvm_component_utils(my_scb)\n"
+                "  task check_pkt();\n"
+                "    force dut.ok = 1'b1;\n"
+                "  endtask\n"
+                "endclass\n",
+                encoding="utf-8",
+            )
+            proc = subprocess.run(
+                [sys.executable, str(CHECK_DV_DIFF_SCRIPT), "--repo", str(repo), "--strict"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 1)
+            res = json.loads(proc.stdout)
+            rules = {f["rule"] for f in res["findings"]}
+            self.assertIn("removed_checker_in_diff", rules)
+            self.assertIn("added_force_or_catcher_in_diff", rules)
 
 
 class TestClassifyDiff(unittest.TestCase):
