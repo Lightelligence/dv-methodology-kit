@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "dv-methodology-kit",
   "displayName": "ASIC DV Flow (dv-methodology-kit)",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Closed-loop ASIC DV plugin (6 core lifecycle workflows + 4 performance workflows + 5 specialist DV skills + 4 common EDA/Bazel/LSP/Jira infra skills + checklists/templates/protocols) with core/adapter separation.",
   "logo": "assets/logo.svg",
   "author": {

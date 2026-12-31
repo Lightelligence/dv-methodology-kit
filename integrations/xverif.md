@@ -1,6 +1,6 @@
 # Querying the xverif plugin
 
-Install [Lightelligence/xverif](https://github.com/Lightelligence/xverif/blob/master/doc/plugin.md)
+Install [Lightelligence/xverif-plugin](https://github.com/Lightelligence/xverif-plugin)
 in the same agent host as this kit. It supplies the MCP service, skills, Python
 environment and native tool selection. The kit supplies the DV checks and reports.
 Offline analysis works without the plugin.
