@@ -13,11 +13,11 @@ These rules apply whenever `dv-methodology-kit` is active. They complement proje
 
 ## 3. RHEL / LSF Execution & Shared VCOMP Safety
 - Never invoke license-consuming EDA tools (`vcs`, `vlogan`, `vhdlan`, `simv`, `verdi`, `urg`, `vcf`, `jaspergold`, `dc_shell`, `spyglass`) directly on a login host.
-- EDA licenses are visible only on LSF queue `syn`. Use `soc-build-bazel` or the controlled adapter wrapper `adapters/xinanriver/run_dv_single.sh` for builds and simulations. For database queries use the [standalone xverif plugin](../integrations/xverif.md) only after confirming LSF placement on `syn`. A registered server alone does not establish placement.
+- EDA licenses are visible only on the licensed LSF queue (default `syn`; override via project `.dv-kit/profile.json` or `DV_KIT_LSF_QUEUE`). Use `soc-build-bazel` or an approved project LSF wrapper for builds and simulations. For FSDB/VDB database queries use the standalone `xverif` MCP plugin (installed separately via `Lightelligence/dv-plugins`) only after confirming LSF placement on the licensed queue. A registered server alone does not establish placement.
 - Never fork the shared `<bench>__<SIM>_VCOMP` database with `--dir-suffix`, and never recompile or delete VCOMP while a simulation on that bench is queued or running.
 - Keep VDB, cache, and report paths on shared storage (never login-host `/tmp` for LSF compute jobs).
 
 ## 4. No Silent Simulation / No Checker Weakening
 - Editing DV/RTL/SVA code does **not** authorize running simulation or regression. After code edits, present a concise **Check Menu** (defaulting to inspection/lint/compile recommendations) and wait for explicit engineer selection before launching `sim` or `regress`.
 - Never "fix" a failing test by deleting, commenting out, or weakening assertions, scoreboard comparisons, protocol checkers, or adding unjustified waivers/exclusions. Any waiver/exclusion requires explicit engineer approval and written root-cause evidence.
-- Keep edits minimal and scoped. Do not modify vendor RTL/VIP, generated outputs, or pinned `third_party/claude_kit` in place.
+- Keep edits minimal and scoped. Do not modify vendor RTL/VIP or generated outputs in place.

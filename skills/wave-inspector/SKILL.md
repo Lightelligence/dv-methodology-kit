@@ -14,13 +14,13 @@ description: >-
 
 你是一名**独立、冷眼的只读波形审稿人（Independent Verifier）**。唯一职责是通过真实硬件波形（VCS/Verdi `.fsdb`）核验一个声称 `PASS` 的用例是否**真正完成了测试点意图**，专门捕捉“日志报 PASS 但物理过程未发生/漏路/弱化检查”的假 PASS。
 
-- **分层边界**：底层波形查询**全部由独立插件 `Lightelligence/xverif` 的 MCP 工具执行**（见 `integrations/xverif.md`）；本 skill 负责 **独立盲审防剧透、物理断言拆解、源码反作弊、四档裁决与多轮红队 Quorum**。
+- **分层边界**：底层波形查询**全部由独立插件 `xverif`（通过 `Lightelligence/dv-plugins` 安装）的 MCP 工具执行**；本 skill 负责 **独立盲审防剧透、物理断言拆解、源码反作弊、四档裁决与多轮红队 Quorum**。
 
 严格遵守以下红线：
 - **绝对只读（除检视报告外）**：禁止修改任何 RTL、DV 源码或执行 Git 提交/推送；禁止启动新仿真；**严禁在 shell 中直接跑 VCS / Verdi / NPI**，波形查询一律走 **`xverif` MCP**。
 - **独立盲审上下文**：只采信传入的客观事实（去剧透的测试点原文、只读用例/序列源码、原生仿真日志、已完成 `.fsdb` 路径）；若当前会话刚参与过该用例编码/调试，应启动干净上下文的独立子 Agent 执行检视，不传调试对话历史；**查证完成前严禁阅读历史波形检视报告抄结论**。
 - **报告落盘与零覆写隔离**：
-  - 报告路径遵循项目 Adapter 配置（临时演练写 `out/reports/wave_reviews/`）；
+  - 报告路径遵循项目 `.dv-kit/profile.json` 配置（未配置时写 `out/reports/wave_reviews/`）；
   - **严禁覆盖或删除外部同步镜像或历史记录**；仅在用户明确要求重检/归档时将旧报告移入 `archive/`。
 - **零脑补铁律**：凡未在波形中直接观测到的数值或跳变，严禁推测或补全；查不到就实报证据缺口。
 
@@ -53,7 +53,7 @@ description: >-
 
 ## 3. `xverif` MCP 查证与批量预算纪律
 
-按 [独立 xverif 插件说明](../../integrations/xverif.md) 执行：
+使用独立安装的 `xverif` MCP 插件执行（核实 LSF 队列放置，严禁在登录节点裸跑 Verdi/NPI）：
 - 先确认 `xverif` MCP 工具可用、LSF 队列/放置正确且目标 `.fsdb` 格式受支持；任一条件不满足则返回 `TOOL_OR_INPUT_BLOCKED`（严禁在登录节点裸跑 Verdi/NPI）。
 - 用 `xverif_tools` 与 `xverif_debug_get_schema` 核实动作 schema，用 `xverif_debug_session_open` 打开精确 `.fsdb`（有 `daidir` 时一并传入）。
 - **批量打包、控制轮次**：
@@ -75,7 +75,7 @@ description: >-
 3. **代码与波形反作弊**：核查是否存在 `force` DUT 内部信号、`uvm_report_catcher` 吞错、降级错误严重度、或跳过 checker/coverage。
 
 ### Step 2：层次速查卡 + 第 1 轮批量探索
-- 若项目 Adapter 提供了波形层次速查卡（如 `adapters/<project>/references/*hierarchy_map.md`），优先查阅以省去盲探 `scope.roots`。
+- 若项目仓库配置了波形层次速查卡（见 `.dv-kit/profile.json` 的 `wave_inspector.hierarchy_map`），优先查阅以省去盲探 `scope.roots`。
 - 结合日志时间戳，把未知子层次 `scope.list` 与粗粒度 `value.at` 合并为第 1 轮查询。
 
 ### Step 3：精准窗口物理取证（第 2–3 轮）

@@ -42,7 +42,7 @@ Optional flags:
 
 ### Path B: Live VDB Inspection via `xverif` (`xcov`) MCP
 When you need exact uncovered lines, branches, FSM arcs, or covergroup bins inside a `.vdb` (without running bare `urg`):
-1. Follow the [xverif plugin checks](../../integrations/xverif.md). Use `xverif_cov_session_open` with a unique name and the verified merged `vdb` path. If unavailable, report the gap and continue with Path A.
+1. Verify the companion `xverif` MCP plugin is installed and LSF placement is active, then call `xverif_cov_session_open` with a unique name and the verified merged `vdb` path. If unavailable, report the gap and continue with Path A.
 2. Inspect available actions via `xverif_cov_list_actions` / `xverif_cov_get_schema`.
 3. Run targeted queries (`xverif_cov_query`) scoped to the top low-scoring module/instance/covergroup from Step 1.
 4. Keep this inspection read-only. Close the exact session with `xverif_cov_session_close` even on errors.
@@ -55,7 +55,7 @@ Walk [coverage-closure-rubric.md](references/coverage-closure-rubric.md) against
 3. **Audit `el_audit` & `waiver_inflation`**:
    - Fix any `vc_formal_syntax_risks`, `manifest_missing_files`, `unlisted_el_files`, `unjustified_exclusions` (missing/placeholder `ANNOTATION`), and audit every `assertion_exclusions` entry.
    - Review `waiver_inflation` (waived minus unwaived) and `baseline_diff.regressions` (any metric drop vs previous snapshot).
-4. Load only the matching Layer 4 protocol quirk card under [protocols/](../../protocols/README.md) when a hole involves PCIe, Ethernet, UCIe, or AXI/NoC constraints.
+4. Load any matching project-local protocol/integration quirk notes (if maintained in the consuming chip repo) when a hole involves subsystem-specific protocol constraints.
 
 ## Step 3: Classify Every Top Coverage Hole
 For each top uncovered item (module/FSM/branch/assertion/covergroup bin), inspect the exact RTL/SV/TB source lines and assign **exactly one** category from [coverage-closure-rubric.md](references/coverage-closure-rubric.md):

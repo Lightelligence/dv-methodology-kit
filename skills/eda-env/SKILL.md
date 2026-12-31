@@ -12,7 +12,7 @@ description: >-
 
 # EDA Environment & LSF Execution Mechanics (`eda-env`)
 
-RHEL/LSF 环境下 ASIC DV 工作区的环境初始化、只读体检与 LSF 作业提交规范。项目级默认值（环境脚本、队列名、内存/核数限额）从活动 Adapter 配置（如 `adapters/<project>/profile.json`）读取，不在核心规则中硬编码。
+RHEL/LSF 环境下 ASIC DV 工作区的环境初始化、只读体检与 LSF 作业提交规范。项目级默认值（环境脚本、队列名、内存/核数限额）从芯片项目仓库内的 `.dv-kit/profile.json`（模板见 `templates/project_profile.example.json`）读取，不在插件中硬编码任何具体项目。
 
 ---
 
@@ -23,7 +23,7 @@ RHEL/LSF 环境下 ASIC DV 工作区的环境初始化、只读体检与 LSF 作
 ```sh
 python3 "${DV_KIT_ROOT:-${PLUGIN_ROOT:-.}}/skills/eda-env/scripts/check_eda_env.py" \
   --cwd . \
-  --profile adapters/<project>/profile.json \
+  --profile .dv-kit/profile.json \
   --require-xverif-lsf \
   --strict
 ```
@@ -39,7 +39,7 @@ python3 "${DV_KIT_ROOT:-${PLUGIN_ROOT:-.}}/skills/eda-env/scripts/check_eda_env.
 
 ## Step 1：初始化 Worktree 环境（注意 Agent 非持久子 Shell！）
 
-在项目根目录执行项目环境脚本（如 XinAnRiver 为 `env/digital_env.sh`）：
+在项目根目录执行项目环境脚本（如 `env/digital_env.sh` 或 `.dv-kit/profile.json` 中配置的 `env_script`）：
 
 ```sh
 source env/digital_env.sh
@@ -84,4 +84,4 @@ EDA License 仅在受权计算队列（默认 `syn`，详见 `profile.json` `lsf
 
 1. **严禁对 LSF 作业使用登录节点 `/tmp`**：计算节点看不到登录节点 `/tmp`；VDB、工作目录、cache、`-oo` 日志与报告必须使用共享 NFS 绝对路径。
 2. **共享 VCOMP 并发安全**：有仿真在排队或运行时，严禁给共享 VCOMP 传 `--dir-suffix` 分叉 `<bench>__VCS_VCOMP`，严禁删除或重编正在被复用的 VCOMP。
-3. **遵循 Check-Menu 与 `xverif` 分工**：本 skill 仅定义壳层与 LSF 机制；波形与 VDB 查询统一走 [xverif 插件接入说明](../../integrations/xverif.md)，严禁在未经工程师明确指令时自动发起仿真、回归、覆盖率合并、综合或 CDC 任务。
+3. **遵循 Check-Menu 与 `xverif` 分工**：本 skill 仅定义壳层与 LSF 机制；波形与 VDB 查询统一走独立安装的 `xverif` MCP 插件（通过 `Lightelligence/dv-plugins` 安装），严禁在未经工程师明确指令时自动发起仿真、回归、覆盖率合并、综合或 CDC 任务。

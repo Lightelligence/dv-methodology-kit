@@ -23,8 +23,8 @@ CHECK_RESET_TIMING_SCRIPT = REPO_ROOT / "skills" / "reset-release-settle-check" 
 SIM_WATCH_SCRIPT = REPO_ROOT / "skills" / "sim-heartbeat-monitor" / "scripts" / "sim_watch.py"
 EXTRACT_TP_BRIEF_SCRIPT = REPO_ROOT / "skills" / "wave-inspector" / "scripts" / "extract_tp_brief.py"
 CHECK_EDA_ENV_SCRIPT = REPO_ROOT / "skills" / "eda-env" / "scripts" / "check_eda_env.py"
-PRETOOL_SCRIPT = REPO_ROOT / "adapters" / "xinanriver" / "pretool_guard.py"
-SESSION_SCRIPT = REPO_ROOT / "adapters" / "xinanriver" / "session_env_check.py"
+PRETOOL_SCRIPT = REPO_ROOT / "hooks" / "pretool_guard.py"
+SESSION_SCRIPT = REPO_ROOT / "hooks" / "session_env_check.py"
 
 
 class TestParseVcsLog(unittest.TestCase):
@@ -337,7 +337,7 @@ class TestSessionStartHook(unittest.TestCase):
     def test_emits_valid_protojson(self) -> None:
         proc = subprocess.run(
             [sys.executable, str(SESSION_SCRIPT)],
-            input=json.dumps({"cwd": "/nfs/workspace/XinAnRiver/lwang/x3", "workspacePaths": ["/nfs/workspace/XinAnRiver/lwang/x3"]}),
+            input=json.dumps({"cwd": str(REPO_ROOT), "workspacePaths": [str(REPO_ROOT)]}),
             capture_output=True,
             text=True,
             check=True,
@@ -1838,7 +1838,7 @@ class TestCheckEdaEnv(unittest.TestCase):
                 "--cwd",
                 str(REPO_ROOT),
                 "--profile",
-                str(REPO_ROOT / "adapters" / "xinanriver" / "profile.json"),
+                str(REPO_ROOT / "templates" / "project_profile.example.json"),
                 "--check-path",
                 str(REPO_ROOT),
                 "--min-free-gb",
@@ -1873,7 +1873,7 @@ class TestCheckEdaEnv(unittest.TestCase):
                     "--cwd",
                     str(REPO_ROOT),
                     "--profile",
-                    str(REPO_ROOT / "adapters" / "xinanriver" / "profile.json"),
+                    str(REPO_ROOT / "templates" / "project_profile.example.json"),
                     "--check-path",
                     "/tmp/bad_sim_out",
                     "--require-xverif-lsf",
@@ -1953,18 +1953,30 @@ class TestPluginManifests(unittest.TestCase):
         self.assertTrue(doc["ok"])
         self.assertEqual(doc["skill_count"], 19)
 
-    def test_xverif_is_owned_by_the_external_plugin(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            cfg_path = Path(td) / "opencode.json"
+            cfg_path.write_text(json.dumps({"mcp": {"servers": {"existing": {}}}, "skills": ["/custom/skills"]}), encoding="utf-8")
+            inst_out = subprocess.check_output(
+                [sys.executable, str(script), "install-opencode", "--config", str(cfg_path)],
+                text=True,
+            )
+            res = json.loads(inst_out)
+            self.assertTrue(res["ok"])
+            self.assertTrue(res["backup"] and Path(res["backup"]).is_file())
+            merged = json.loads(cfg_path.read_text(encoding="utf-8"))
+            self.assertIn("existing", merged["mcp"]["servers"])
+            self.assertIn("/custom/skills", merged["skills"])
+            self.assertIn(str((REPO_ROOT / "skills").resolve()), merged["skills"])
+
+    def test_clean_standalone_plugin_has_no_xverif_or_project_coupling(self) -> None:
         for name in ("mcp_config.json", "mcp.json", ".mcp.json"):
-            config = REPO_ROOT / name
-            if config.exists():
-                servers = json.loads(config.read_text(encoding="utf-8"))["mcpServers"]
-                self.assertNotIn("xverif", servers)
-        adapter = REPO_ROOT / "adapters" / "xinanriver"
-        self.assertFalse((adapter / "xverif_mcp.sh").exists())
-        profile = json.loads((adapter / "profile.json").read_text(encoding="utf-8"))
-        self.assertNotIn("xverif", profile)
-        external = {"xverif", "x-npi", "xsimdebug", "xverif-admin", "xwiki"}
-        self.assertTrue(external.isdisjoint(profile["overlapping_kit_skills"]))
+            self.assertFalse((REPO_ROOT / name).exists())
+        for removed_dir in ("adapters", "protocols", "integrations"):
+            self.assertFalse((REPO_ROOT / removed_dir).exists())
+        self.assertFalse((REPO_ROOT / "scripts" / "install.sh").exists())
+        self.assertTrue((REPO_ROOT / "hooks" / "session_env_check.py").is_file())
+        self.assertTrue((REPO_ROOT / "hooks" / "pretool_guard.py").is_file())
+        self.assertTrue((REPO_ROOT / "templates" / "project_profile.example.json").is_file())
 
     def test_skill_inventory(self) -> None:
         expected_skills = {

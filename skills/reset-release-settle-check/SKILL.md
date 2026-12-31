@@ -75,7 +75,7 @@ python3 skills/reset-release-settle-check/scripts/check_reset_timing.py \
 
 ### Step 3：用波形（`xverif`）精确量取边沿差值
 
-按 [xverif 插件接入说明](../../integrations/xverif.md) 核实会话，用 `value.at` / `signal.changes` 量出：
+确认独立 `xverif` MCP 插件与 LSF 放置就绪后，用 `value.at` / `signal.changes` 量出：
 - 各时钟域 `rst_n` 释放沿（特别是**最慢域同步复位**释放沿）→ 控制沿 → 时钟首沿 → 数据沿 → 结束沿的精确时间差；
 - 对照 Step 1 日志中的 `$recovery` / `$removal` / `$setuphold` 违例时间戳，确认首个 `X` 或坏状态是否由该边沿触发。
 

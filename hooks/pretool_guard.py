@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
-"""Antigravity PreToolUse guardrail hook for dv-methodology-kit (RHEL / LSF).
+"""Antigravity PreToolUse guardrail hook for dv-methodology-kit (generic RHEL/LSF/VCS).
 
 Enforces hard redlines:
 1. DENY bare license-consuming EDA commands on login hosts (vcs/vlogan/vhdlan/
    simv/verdi/urg/vcf/jaspergold/dc_shell/spyglass/simmer) unless wrapped in
-   `bsub -q syn` (or controlled wrapper `run_dv_single.sh`).
-2. DENY `bsub` EDA jobs targeting non-`syn` queues (missing license key trap).
+   `bsub -q <queue>` (default `syn`, overridable via `DV_KIT_LSF_QUEUE` or
+   workspace `.dv-kit/profile.json`) or an approved wrapper script.
+2. DENY `bsub` EDA jobs targeting unlicensed queues.
 3. DENY `--dir-suffix` with `simmer` (violates shared VCOMP database policy).
 4. FORCE_ASK before large regression commands (`make regress*`, `simmer -t *:*`).
 5. FORCE_ASK before editing waiver/exclusion/checker-suppression files (`*.el`,
-   `*waiv*`, `*excl*`) to prevent silent checker weakening.
-6. DENY edits into read-only vendor/kit/generated directories (`third_party/claude_kit`,
-   `bazel-bin`, `bazel-out`, `.git/`).
+   `*waiv*`, `*excl*`) and frozen performance governance baselines.
+6. DENY edits into collected performance evidence (`evidence/index.json`,
+   `perf/*/evidence/*.json`) and protected build/git directories (`bazel-bin`,
+   `bazel-out`, `.git/`).
 
 Pure Python 3 stdlib only. Follows strict Antigravity PreToolUse protojson output.
 """
@@ -19,6 +21,8 @@ Pure Python 3 stdlib only. Follows strict Antigravity PreToolUse protojson outpu
 from __future__ import annotations
 
 import json
+import os
+from pathlib import Path
 import re
 import shlex
 import sys
@@ -77,6 +81,26 @@ WAIVER_EDIT_PATTERNS = [
 ]
 
 
+def _resolve_lsf_queue(cwd: str | None = None) -> str:
+    if os.environ.get("DV_KIT_LSF_QUEUE"):
+        return os.environ["DV_KIT_LSF_QUEUE"]
+    base = Path(cwd) if cwd else Path.cwd()
+    profile_paths: list[Path] = []
+    if os.environ.get("DV_KIT_PROFILE"):
+        profile_paths.append(Path(os.environ["DV_KIT_PROFILE"]))
+    profile_paths.append(base / ".dv-kit" / "profile.json")
+    for cand in profile_paths:
+        if cand.is_file():
+            try:
+                data = json.loads(cand.read_text(encoding="utf-8"))
+                q = (data.get("lsf") or {}).get("queue")
+                if q:
+                    return str(q)
+            except Exception:
+                pass
+    return "syn"
+
+
 def _emit(decision: str, reason: str | None = None) -> int:
     res: dict[str, Any] = {"decision": decision}
     if reason:
@@ -86,7 +110,6 @@ def _emit(decision: str, reason: str | None = None) -> int:
 
 
 def _split_segments(cmdline: str) -> list[str]:
-    # Split shell command chains on &&, ||, ;, | (respecting simple quotes via regex fallback)
     parts = re.split(r"\s*(?:&&|\|\||;|\|)\s*", cmdline)
     return [p.strip() for p in parts if p.strip()]
 
@@ -97,7 +120,6 @@ def _first_exec_token(segment: str) -> tuple[str | None, list[str]]:
     except ValueError:
         tokens = segment.split()
     idx = 0
-    # Skip leading env assignments like FOO=bar or `env`
     while idx < len(tokens):
         tok = tokens[idx]
         if tok == "env" or re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", tok):
@@ -110,11 +132,11 @@ def _first_exec_token(segment: str) -> tuple[str | None, list[str]]:
     return exe, tokens[idx:]
 
 
-def _check_command(cmdline: str) -> tuple[str, str | None]:
+def _check_command(cmdline: str, *, lsf_queue: str = "syn") -> tuple[str, str | None]:
     if not cmdline or not cmdline.strip():
         return "allow", None
 
-    # Allow dry-run / controlled wrapper script explicitly
+    # Allow explicit controlled single-case wrapper scripts
     if "run_dv_single.sh" in cmdline:
         return "allow", None
 
@@ -132,56 +154,49 @@ def _check_command(cmdline: str) -> tuple[str, str | None]:
         if not exe:
             continue
 
-        # Read-only commands inspecting logs/files/processes are safe
         if exe in READONLY_BINARIES:
             continue
 
-        # Check bsub invocations
         if exe == "bsub":
-            # Verify queue is syn whenever running EDA tools under bsub
             has_eda_inside = any(
                 re.search(rf"\b{re.escape(t)}\b", seg) for t in BARE_EDA_CMDS
             ) or bool(re.search(r"\bbazel\s+(?:test|build|coverage)\b", seg))
             if has_eda_inside:
                 q_match = re.search(r"(?:^|\s)-q\s+(\S+)", seg)
-                if not q_match or q_match.group(1) != "syn":
+                if not q_match or q_match.group(1) != lsf_queue:
                     q_val = q_match.group(1) if q_match else "<default>"
                     return (
                         "deny",
-                        f"[dv-methodology-kit] Blocked: EDA jobs must use LSF queue `-q syn` (got `{q_val}`); "
+                        f"[dv-methodology-kit] Blocked: EDA jobs must use LSF queue `-q {lsf_queue}` (got `{q_val}`); "
                         "other queues fail with `No license key`.",
                     )
-            # Gate wildcard regressions under bsub
             if re.search(r"\bsimmer\b", seg) and re.search(r"-t\s+['\"]?\S*\*:\*|\*\s*['\"]?", seg):
                 if "--no-run" not in seg:
                     return (
                         "force_ask",
-                        "[dv-methodology-kit] Multi-test/wildcard `simmer` regression detected. Confirm explicit engineer authorization before launching.",
+                        "[dv-methodology-kit] Multi-test/wildcard `simmer` regression detected. "
+                        "Confirm explicit engineer authorization before launching.",
                     )
             continue
 
-        # Check bare EDA commands not prefixed with bsub
         if exe in BARE_EDA_CMDS:
-            # Allow harmless `--help` / `--history-fail` / `--version`
             if any(flag in tokens for flag in ("-h", "--help", "--version", "--history", "--history-fail")):
                 continue
             return (
                 "deny",
                 f"[dv-methodology-kit] Blocked bare `{exe}` on login host. "
-                "Use soc-build-bazel or run_dv_single.sh for builds and simulations. "
-                "Use the xverif plugin for database queries with LSF queue syn.",
+                f"Submit via `bsub -q {lsf_queue}` or configured project build/sim MCP; "
+                "use the companion `xverif` plugin for FSDB/VDB database queries.",
             )
 
-        # Check bare Bazel EDA targets (lint_test, tb_test, coverage, --config=vcs)
         if exe == "bazel" and len(tokens) >= 2 and tokens[1] in ("test", "coverage"):
             if any(k in seg for k in ("--config=vcs", "lint_test", "tb_test", "//hw/dv/", "//hw/rtl/")):
                 return (
                     "deny",
-                    "[dv-methodology-kit] Blocked bare EDA `bazel test/coverage` on login host. "
-                    "Submit via `bsub -q syn`, `soc-build-bazel` MCP, or `adapters/xinanriver/run_dv_single.sh`.",
+                    f"[dv-methodology-kit] Blocked bare EDA `bazel test/coverage` on login host. "
+                    f"Submit via `bsub -q {lsf_queue}` or `soc-build-bazel` MCP.",
                 )
 
-        # Gate Makefile regressions / simulations
         if exe == "make":
             if re.search(r"\b(regress|regress-cov|regress-lsf|sanity|gatesim-sim|gatesim-corners|sim)\b", seg):
                 return (
@@ -214,7 +229,7 @@ def _check_edits(tool_name: str, args: dict[str, Any]) -> tuple[str, str | None]
             if pat.search(norm):
                 return (
                     "deny",
-                    f"[dv-methodology-kit] Blocked edit to protected path `{path}` (pinned kit / generated / .git).",
+                    f"[dv-methodology-kit] Blocked edit to protected path `{path}` (generated / .git).",
                 )
         is_perf_exempt = any(pat.search(norm) for pat in PERF_EXEMPT_PREFIXES)
         if not is_perf_exempt:
@@ -248,15 +263,16 @@ def main() -> int:
     except Exception:
         return _emit("allow")
 
-    tool_call = payload.get("toolCall") or {}
-    tool_name = str(tool_call.get("name") or "")
-    args = tool_call.get("args") or {}
+    tc = payload.get("toolCall") if isinstance(payload.get("toolCall"), dict) else {}
+    tool_name = tc.get("name") or payload.get("toolName") or payload.get("tool_name") or ""
+    args = tc.get("args") if isinstance(tc.get("args"), dict) else (payload.get("toolInput") or payload.get("tool_input") or {})
     if not isinstance(args, dict):
         args = {}
 
     if tool_name == "run_command":
-        cmdline = str(args.get("CommandLine") or args.get("command") or "")
-        decision, reason = _check_command(cmdline)
+        cmdline = args.get("CommandLine") or args.get("command") or ""
+        queue = _resolve_lsf_queue(payload.get("cwd"))
+        decision, reason = _check_command(str(cmdline), lsf_queue=queue)
         return _emit(decision, reason)
 
     if tool_name in ("edit_file", "write_file", "mcp_agy-fast_fast_apply_edits"):
