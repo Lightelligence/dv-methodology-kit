@@ -15,7 +15,7 @@ Use the registered `soc-lsp` MCP server (discover exact prefix from the host too
 
 1. **AST Navigation != VCS Elaboration**: `soc-lsp` provides bounded lexical/AST navigation and syntax diagnostics only. It does **not** perform full VCS preprocessing, elaboration, or simulation sign-off.
 2. **Known Verible LSP Blind Spots (UVM Macros & Vendor IP/VIP)**:
-   - Heavy **UVM macros** (`` `uvm_component_utils ``, `` `uvm_field_* ``, `` `uvm_do_* ``), project assertion macros (`` `DV_CHECK_* ``), token-pasted identifiers, and `include` chains frequently cause false-positive Verible diagnostics or missed `find_references` hits. **VCS `soc_comp` is always the compile ground truth.**
+   - Heavy **UVM macros** (`` `uvm_component_utils ``, `` `uvm_field_* ``, `` `uvm_do_* ``), project assertion macros (`` `DV_CHECK_* ``), token-pasted identifiers, and `include` chains frequently cause false-positive Verible diagnostics or missed `find_references` hits. **VCS `dv_comp` is always the compile ground truth.**
    - **Vendor IP / Encrypted VIP**: do not rely on `soc-lsp` diagnostics to report style or syntax issues on vendor IP / encrypted VIP files; in-house coding rules apply strictly to in-house code only.
 3. **Pair with Text/Regex Search**: an empty `find_references` result does **not** prove absence. Always pair `soc-lsp` with scoped `batch_search` / `rg` for `BUILD`, `.bzl`, `.rdl`, `.yaml`, macros, or unindexed paths.
 
@@ -25,7 +25,7 @@ Use the registered `soc-lsp` MCP server (discover exact prefix from the host too
    - `index_status()` — verify whether the workspace filelist index is active and which filelist is loaded.
 2. **Configure index if needed** (use generated filelists — never hand-edit generated filelists):
    - `configure_sys_tb_index()` — configure index from the project's top system bench target (see `adapters/<project>/profile.json` `bazel.sys_tb_target`).
-   - `configure_index(filelist_path)` — index a specific module/subsystem `.f` filelist (generated via `soc_flist`).
+   - `configure_index(filelist_path)` — index a specific module/subsystem `.f` filelist (generated via `dv_flist`).
 3. **Navigate with bounded pagination** (respect `offset`, `limit`, `expected_snapshot`):
    - `document_symbols(file_path, offset, limit, name_filter, expected_snapshot)` — list classes, modules, tasks, functions, and ports in a file.
    - `go_to_definition(file_path, line, column, ...)` — jump from usage to declaration.
@@ -39,4 +39,4 @@ Use the registered `soc-lsp` MCP server (discover exact prefix from the host too
   1. `soc-lsp.get_diagnostics(file_path)` for immediate AST/parse sanity;
   2. `python3 skills/dv-dev/scripts/check_dv_diff.py` for lowRISC DV style & anti-fake-pass static checks (in-house files only; automatically skips vendor/VIP).
 - If `soc-lsp` reports a file is outside the active index or misses macro-expanded names, fall back to scoped `batch_search` / `rg` and inspect the owning `BUILD` file to confirm compile membership.
-- After local checks pass, offer `soc_comp` (DV) or `rtl_lint` (RTL-only) via the Check Menu.
+- After local checks pass, offer `dv_comp` (DV) or `rtl_lint` (RTL-only) via the Check Menu.

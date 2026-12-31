@@ -16,23 +16,23 @@ Use the registered `soc-build-bazel` MCP tools (discover exact tool prefix from 
 ## License Queue, Wrapper & `xverif` Policy
 - **Primary Simulator**: **VCS** on RHEL/LSF.
 - **Licensed LSF Queue**: Licensed EDA jobs require the configured LSF queue (default `syn`; see `adapters/<project>/profile.json` `lsf.queue`). Registered `soc-build-bazel` MCP tools already submit EDA steps under `bsub -q syn` — **never** double-wrap MCP calls.
-- **Zero-License Host Queries**: Non-EDA Bazel commands (`bazel query`, `bazel run //:buildifier_fix`) can run directly on the host. After adding or renaming a DV testcase in `BUILD` / `*.bzl`, verify target visibility with `bazel query` before proposing `soc_comp` / `soc_sim`.
+- **Zero-License Host Queries**: Non-EDA Bazel commands (`bazel query`, `bazel run //:buildifier_fix`) can run directly on the host. After adding or renaming a DV testcase in `BUILD` / `*.bzl`, verify target visibility with `bazel query` before proposing `dv_comp` / `dv_sim`.
 - **Manual Fallback**: If MCP is unavailable and the engineer explicitly authorizes a manual single-case run, use the project adapter wrapper (e.g., `adapters/<project>/run_dv_single.sh`) or `bsub -Is -q syn` — never drop `-q syn` and never pass `--dir-suffix` to fork shared `<bench>__VCS_VCOMP` while simulations are queued/running.
 - **Waveform Policy (`xverif` First)**: All automated FSDB waveform and VDB queries **must** use the standalone **`xverif` MCP plugin** (see `integrations/xverif.md`). Only invoke `soc_verdi` if the engineer explicitly requests opening an interactive Verdi GUI session.
 
 ## Registered MCP Tool Map
 
-### 1. DV Primary Tools (VCS)
+### 1. DV Primary Tools (`dv_*` Prefix — VCS)
 
-| Tool | Purpose & Scope |
-| :--- | :--- |
-| `list_modules()` | List RTL/DV modules via Bazel query |
-| `soc_flist(module_dir)` | Generate/query filelist (`bazel query deps(...)`) |
-| `soc_comp(module_dir, top_module, simulator="vcs")` | Compile & elaborate DV testbench (`--no-run`, no simulation) |
-| `soc_sim(test, module_dir, simulator="vcs")` | Compile (if needed) and run a single selected **DV testcase** |
-| `soc_regress(module_dir, tests, seeds, simulator="vcs", jobs)` | Multi-test DV regression with shared VCOMP (explicit approval required) |
-| `soc_coverage(module_dir, simulator="vcs")` | Collect/merge VCS/URG coverage (explicit approval required) |
-| `soc_verdi(module_dir, scope)` | **GUI fallback only** when engineer explicitly requests interactive Verdi GUI (default waveform queries go to `xverif` MCP) |
+| Preferred Tool Name | Legacy Server Alias *(if not yet renamed)* | Purpose & Scope |
+| :--- | :--- | :--- |
+| `dv_list_modules()` | `list_modules` | List RTL/DV modules via Bazel query |
+| `dv_flist(module_dir)` | `soc_flist` | Generate/query filelist (`bazel query deps(...)`) |
+| `dv_comp(module_dir, top_module, simulator="vcs")` | `soc_comp` | Compile & elaborate DV testbench (`--no-run`, no simulation) |
+| `dv_sim(test, module_dir, simulator="vcs")` | `soc_sim` | Compile (if needed) and run a single selected **DV testcase** |
+| `dv_regress(module_dir, tests, seeds, simulator="vcs", jobs)` | `soc_regress` | Multi-test DV regression with shared VCOMP (explicit approval required) |
+| `dv_coverage(module_dir, simulator="vcs")` | `soc_coverage` | Collect/merge VCS/URG coverage (explicit approval required) |
+| `soc_verdi(module_dir, scope)` | `soc_verdi` | **GUI fallback only** when engineer explicitly requests interactive Verdi GUI (default waveform queries go to `xverif` MCP) |
 
 ### 2. RTL / PD Tools (`rtl_*` Prefix — Not DV Methods)
 
@@ -45,13 +45,13 @@ Lint, RTL unit tests, CDC, and Synthesis belong to **RTL/PD jobs**, not DV verif
 | `rtl_cdc(module_dir, rtl_top, cdc_tool)` | `soc_cdc` | RTL CDC check (explicit approval required) |
 | `rtl_syn_pr(block)` / `rtl_syn(...)` | `soc_syn_pr` / `soc_syn` | Block synthesis / PnR flow (explicit approval required) |
 
-> **Live Discovery Rule**: Check the host's active MCP tool list before calling — prefer `rtl_*` tool names, and fall back to legacy `soc_*` aliases only if the currently deployed MCP server still exposes the legacy names.
+> **Live Discovery Rule**: Check the host's active MCP tool list before calling — prefer `dv_*` / `rtl_*` tool names, and fall back to legacy `soc_*` / `list_modules` aliases only if the currently deployed MCP server still exposes the legacy names.
 
 Target templates and default bench names are configured per project in `adapters/<project>/profile.json` (`bazel` section).
 
 ## Execution & Anti-Fake-Pass Guardrails
-1. **Explicit Engineer Selection Required**: never launch `soc_sim`, `soc_regress`, `soc_coverage`, `rtl_unit_test`, `rtl_syn*`, or `rtl_cdc` without explicit engineer confirmation from the Check Menu / Validation Menu.
-2. **Compile != Simulation**: `soc_comp` validates compilation/elaboration only; never report it as simulation pass.
-3. **Post-Run Anti-Fake-Pass Audit**: never treat MCP exit code 0 alone as PASS evidence. Route completed `soc_sim` logs through `skills/dv-triage-debug/scripts/parse_vcs_log.py --strict` and `soc_regress` results through `skills/dv-regression-triage/scripts/cluster_regression.py --strict` to catch `SUSPECT_PASS` runs; use `sim-heartbeat-monitor` when a job appears stalled.
-4. **Pipeline Evidence (`loop_evidence`)**: successful `soc_sim` and compatible `rtl_syn` calls return `loop_evidence` (`run_id`, `source_fingerprint`, `tool_family`, `artifacts`). Note that `rtl_syn_pr` and `rtl_unit_test` do not close DV pipeline stages by themselves.
+1. **Explicit Engineer Selection Required**: never launch `dv_sim`, `dv_regress`, `dv_coverage`, `rtl_unit_test`, `rtl_syn*`, or `rtl_cdc` without explicit engineer confirmation from the Check Menu / Validation Menu.
+2. **Compile != Simulation**: `dv_comp` validates compilation/elaboration only; never report it as simulation pass.
+3. **Post-Run Anti-Fake-Pass Audit**: never treat MCP exit code 0 alone as PASS evidence. Route completed `dv_sim` logs through `skills/dv-triage-debug/scripts/parse_vcs_log.py --strict` and `dv_regress` results through `skills/dv-regression-triage/scripts/cluster_regression.py --strict` to catch `SUSPECT_PASS` runs; use `sim-heartbeat-monitor` when a job appears stalled.
+4. **Pipeline Evidence (`loop_evidence`)**: successful `dv_sim` and compatible `rtl_syn` calls return `loop_evidence` (`run_id`, `source_fingerprint`, `tool_family`, `artifacts`). Note that `rtl_syn_pr` and `rtl_unit_test` do not close DV pipeline stages by themselves.
 5. **Report Exact Status**: always report selected, skipped, failed, and unverified checks along with exact target, simulator (`VCS`), seed, and log/FSDB/artifact paths.

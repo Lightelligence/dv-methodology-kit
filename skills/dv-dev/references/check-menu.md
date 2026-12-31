@@ -9,7 +9,7 @@ zero-license pre-flight check). Run **only** what the engineer explicitly select
 **Zero-License / Quick Pre-Flight Checks (Recommended first):**
 0. `static-preflight` — Zero-license SV/UVM/SVA static check (`python3 skills/dv-dev/scripts/check_dv_diff.py --repo <repo> --strict`) [already run / rerun]
 1. `format` — Format changed build files if Bazel is used (`bazel run //:buildifier_fix`, local, non-EDA)
-2. `flist` — Verify filelist / dependency graph (e.g. `soc_flist`)
+2. `flist` — Verify filelist / dependency graph (e.g. `dv_flist`)
 3. `rtl-lint` — RTL lint (RTL changes only; Lint/CDC belong to RTL jobs)
 4. `comp` — Compile/elaborate DV bench without simulating (`bench=<bench>`, via project build MCP or approved LSF compile wrapper)
 
