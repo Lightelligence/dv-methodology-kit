@@ -15,10 +15,10 @@ Use the registered `soc-build-bazel` MCP tools (discover exact tool prefix from 
 
 ## License Queue, Wrapper & `xverif` Policy
 - **Primary Simulator**: **VCS** on RHEL/LSF.
-- **Licensed LSF Queue**: Licensed EDA jobs require the configured LSF queue (default `syn`; see `adapters/<project>/profile.json` `lsf.queue`). Registered `soc-build-bazel` MCP tools already submit EDA steps under `bsub -q syn` — **never** double-wrap MCP calls.
+- **Licensed LSF Queue**: Licensed EDA jobs require the configured LSF queue (default `syn`; see project `.dv-kit/profile.json` `lsf.queue`). Registered `soc-build-bazel` MCP tools already submit EDA steps under `bsub -q syn` — **never** double-wrap MCP calls.
 - **Zero-License Host Queries**: Non-EDA Bazel commands (`bazel query`, `bazel run //:buildifier_fix`) can run directly on the host. After adding or renaming a DV testcase in `BUILD` / `*.bzl`, verify target visibility with `bazel query` before proposing `dv_comp` / `dv_sim`.
-- **Manual Fallback**: If MCP is unavailable and the engineer explicitly authorizes a manual single-case run, use the project adapter wrapper (e.g., `adapters/<project>/run_dv_single.sh`) or `bsub -Is -q syn` — never drop `-q syn` and never pass `--dir-suffix` to fork shared `<bench>__VCS_VCOMP` while simulations are queued/running.
-- **Waveform Policy (`xverif` First)**: All automated FSDB waveform and VDB queries **must** use the standalone **`xverif` MCP plugin** (see `integrations/xverif.md`). Only invoke `soc_verdi` if the engineer explicitly requests opening an interactive Verdi GUI session.
+- **Manual Fallback**: If MCP is unavailable and the engineer explicitly authorizes a manual single-case run, use the project's approved LSF wrapper or `bsub -Is -q syn` — never drop `-q syn` and never pass `--dir-suffix` to fork shared `<bench>__VCS_VCOMP` while simulations are queued/running.
+- **Waveform Policy (`xverif` First)**: All automated FSDB waveform and VDB queries **must** use the companion **`xverif` MCP plugin** (installed separately via `Lightelligence/dv-plugins`). Only invoke `soc_verdi` if the engineer explicitly requests opening an interactive Verdi GUI session.
 
 ## Registered MCP Tool Map
 
@@ -47,7 +47,7 @@ Lint, RTL unit tests, CDC, and Synthesis belong to **RTL/PD jobs**, not DV verif
 
 > **Live Discovery Rule**: Check the host's active MCP tool list before calling — prefer `dv_*` / `rtl_*` tool names, and fall back to legacy `soc_*` / `list_modules` aliases only if the currently deployed MCP server still exposes the legacy names.
 
-Target templates and default bench names are configured per project in `adapters/<project>/profile.json` (`bazel` section).
+Target templates and default bench names are configured per project in `.dv-kit/profile.json` (`bazel` section; see `templates/project_profile.example.json`).
 
 ## Execution & Anti-Fake-Pass Guardrails
 1. **Explicit Engineer Selection Required**: never launch `dv_sim`, `dv_regress`, `dv_coverage`, `rtl_unit_test`, `rtl_syn*`, or `rtl_cdc` without explicit engineer confirmation from the Check Menu / Validation Menu.

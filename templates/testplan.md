@@ -7,7 +7,7 @@
 - **Spec Source(s)**: `<document path / Confluence / Jira / version / section>`
 - **RTL / RDL Baseline**: `<git SHA or tag>`
 - **Testplan Revision / Approver**: `<v1.0 / DV Lead / review link>`
-- **Related Wiki / Protocol Cards**: `<$XWIKI_DIR/... , protocols/...>`
+- **Related Wiki / Project Docs**: `<$XWIKI_DIR/... , docs/dv/...>`
 - **Owner / Date**: `<engineer> / <YYYY-MM-DD>`
 
 ## 2. Scope, Out-of-Scope & Block-to-Top Ownership

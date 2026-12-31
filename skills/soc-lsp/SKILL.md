@@ -24,7 +24,7 @@ Use the registered `soc-lsp` MCP server (discover exact prefix from the host too
 1. **Check index health first**:
    - `index_status()` — verify whether the workspace filelist index is active and which filelist is loaded.
 2. **Configure index if needed** (use generated filelists — never hand-edit generated filelists):
-   - `configure_sys_tb_index()` — configure index from the project's top system bench target (see `adapters/<project>/profile.json` `bazel.sys_tb_target`).
+   - `configure_sys_tb_index()` — configure index from the project's top system bench target (see project `.dv-kit/profile.json` `bazel.sys_tb_target`).
    - `configure_index(filelist_path)` — index a specific module/subsystem `.f` filelist (generated via `dv_flist`).
 3. **Navigate with bounded pagination** (respect `offset`, `limit`, `expected_snapshot`):
    - `document_symbols(file_path, offset, limit, name_filter, expected_snapshot)` — list classes, modules, tasks, functions, and ports in a file.

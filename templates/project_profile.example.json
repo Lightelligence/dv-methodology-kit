@@ -1,0 +1,36 @@
+{
+  "project": "my-soc-project",
+  "platform": "rhel-lsf",
+  "env_script": "env/digital_env.sh",
+  "default_bench": "sys_tb",
+  "simulator": "VCS",
+  "lsf": {
+    "queue": "syn",
+    "comp_slots": 8,
+    "comp_mem": "32G",
+    "sim_slots": 4,
+    "sim_mem": "16G",
+    "sim_timeout_hours": 4
+  },
+  "regression_root_env": "SIMRESULTS",
+  "regression_root_default": "/nfs/regression",
+  "shared_vcomp_rule": "Never pass --dir-suffix or delete/recompile <bench>__VCS_VCOMP while simulations are queued or running.",
+  "bazel": {
+    "sys_tb_target": "//hw/dv/project_benches/sys/tb:sys_tb",
+    "dv_target_template": "//hw/dv/project_benches/sys:{test}",
+    "rtl_target_template": "//hw/rtl/{module}:{goal}"
+  },
+  "jira": {
+    "project_key": "PROJ",
+    "base_url": "https://jira.example.com",
+    "issue_types": ["Bug", "Task", "Story", "Epic", "Sub-task"],
+    "components": ["CPU", "NOC", "PCIE", "Ethernet", "Peripherals", "TOP"],
+    "priorities": ["Highest", "High", "Medium", "Low", "Lowest"],
+    "default_priority": "Medium"
+  },
+  "wave_inspector": {
+    "hierarchy_map": "docs/dv/hierarchy_map.md",
+    "default_testpoint_source": "docs/dv/testplan.md",
+    "default_report_dir": "out/reports/wave_reviews"
+  }
+}

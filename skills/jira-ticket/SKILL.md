@@ -12,17 +12,11 @@ description: >-
 
 File and manage Jira issues using the registered `atlassian-dc` Jira MCP tools (discover exact tool prefix from the host tool list, e.g., `jira_search`, `jira_search_assignable_users`, `jira_get_create_fields`, `jira_create_issue`, `jira_link_to_epic`). Never invent a separate Jira client or fake attachment uploads.
 
-## Project Conventions (Read from Adapter Profile)
+## Project Conventions (Read from Project Profile or Live Jira Schema)
 
-Load project-specific Jira settings from the active adapter `profile.json` (`jira` section). For XinAnRiver (`adapters/xinanriver/profile.json`), defaults are:
-- **Project key**: `XINANRIVER` (do not ask when working in XinAnRiver)
-- **Issue types**: `Bug`, `Task`, `Story`, `Epic`, `Requirement`, `ECO`, `Sub-task`
-- **Components**: `CPU`, `EMU`, `Ethernet`, `Fab`, `NOC`, `PCIE`, `Peripherals`, `TOP`, `UCIE ` *(preserve the trailing space on `UCIE `)*
-- **Priorities**: `Highest`, `High`, `Medium`, `Low`, `Lowest` (default `Medium`)
-- **Reporter**: current MCP session user (do not set manually)
-- **Browse URL**: `https://jira.int.lightelligence.co/browse/<KEY>`
+Load project-specific Jira settings from the consuming project's `.dv-kit/profile.json` (`jira` section; see `templates/project_profile.example.json`) if present — including `project_key`, `base_url`, `issue_types`, `components` (preserving any exact trailing spaces or casing required by Jira), and `default_priority`.
 
-For other projects, read that project's adapter `profile.json` or query `jira_get_all_projects` / `jira_get_project_components` / `jira_get_create_fields` first.
+When no project profile is present, query `jira_get_all_projects`, `jira_get_project_components`, and `jira_get_create_fields` first instead of guessing project keys or component names. Never set Reporter manually (defaults to the active MCP session user).
 
 ## Workflow
 

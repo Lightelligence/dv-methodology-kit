@@ -36,8 +36,9 @@ filtering, boundary values, censored/unmatched/in-flight samples and missing
 samples. Inject failures and invalid workloads. Independently recompute tail
 statistics and steady-state convergence from raw transaction samples where
 available, and cross-check actual behavior against an independent counter,
-monitor or waveform. For FSDB evidence, follow the
-[xverif plugin checks](../integrations/xverif.md). Record raw evidence.
+monitor or waveform. For FSDB evidence, use the companion `xverif` MCP plugin
+(installed separately via `Lightelligence/dv-plugins`) after verifying LSF
+placement. Record raw evidence.
 Implementation and independent review remain separate responsibilities.
 
 ## Q3 — Account for every required run and regression drift

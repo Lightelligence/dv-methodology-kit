@@ -7,7 +7,7 @@ Use this playbook during Step 4 of `dv-triage-debug` whenever log and source ins
   1. Exact `fsdb` + matching `daidir` from the failing run (verified against `seed` and `run_id` from `parse_vcs_log.py`).
   2. A tight signal set (**3–8 signals** per query round).
   3. A tight time window $[T_{\text{err}} - \Delta t, T_{\text{err}}]$ (start with 20–50 cycles before $T_{\text{err}}$, widen only if needed).
-- Use the [xverif plugin session workflow](../../../integrations/xverif.md). Record the exact run, signal paths, units, sampled values, and any truncation.
+- Use the companion `xverif` MCP plugin (`xverif_debug_session_open` / `xverif_debug_query` / `xverif_debug_session_close`) after confirming LSF placement. Record the exact run, signal paths, units, sampled values, and any truncation.
 - If session cleanup fails, preserve the error and consult `xverif-admin`. Never force-close other sessions or delete shared state.
 
 ## 2. Standard First-Divergence Backtrace Method

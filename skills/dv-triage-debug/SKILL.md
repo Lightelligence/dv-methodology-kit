@@ -49,7 +49,7 @@ Inspect only the relevant slices around the failing checker, assertion, scoreboa
 
 ## Step 4: Targeted FSDB Backtrace via `xverif` (`xdebug`)
 When logs and source alone cannot prove root cause, read [waveform-playbook.md](./references/waveform-playbook.md) (including its dedicated Hang/Deadlock, X-Prop/GLS, and Anti-Fake-Pass playbooks) and trace backward to **First Divergence**:
-- Follow the [xverif plugin workflow](../../integrations/xverif.md) with the exact `fsdb` and matching `daidir` from `parse_vcs_log.py`. If unavailable, identify the missing evidence and continue log/source analysis.
+- Use the companion `xverif` MCP plugin (after confirming LSF placement) with the exact `fsdb` and matching `daidir` from `parse_vcs_log.py`. If unavailable, identify the missing evidence and continue log/source analysis.
 - Query only the bounded time window and small signal set (3–8 signals); step backward from checker/monitor boundary → interface handshake → producer FSM/FIFO/CSR until you locate the **earliest cycle $T_{\text{div}}$ where observed behavior diverges from spec**.
 - Never dump full-hierarchy signal lists or unconstrained time ranges. Always close the session you opened, including on errors.
 
@@ -61,5 +61,5 @@ Separate **Confirmed Facts** (with file:line, $T$, signal values, log line numbe
 
 ## Step 6: Minimal Fix Proposal & Explicit Check Gate
 - Propose the smallest fix addressing the proven root cause (respecting [dv-dev](../dv-dev/SKILL.md) write-time rules for in-house code; never editing vendor IP/VIP). Never silence failures by deleting/weakening assertions, scoreboards, or adding unjustified waivers.
-- Editing code does **not** authorize re-running simulation automatically. Present the exact single-case VCS repro command (via the project's approved build MCP or LSF wrapper from `adapters/<project>/profile.json`) and wait for explicit engineer confirmation unless already authorized in this session.
+- Editing code does **not** authorize re-running simulation automatically. Present the exact single-case VCS repro command (via the project's approved build MCP or LSF wrapper configured in `.dv-kit/profile.json`) and wait for explicit engineer confirmation unless already authorized in this session.
 - After an authorized rerun finishes, re-run `parse_vcs_log.py --strict` and verify `verdict == "PASS"` with **zero `fake_pass_flags`** (plus checked transaction count > 0) before declaring the fix verified.

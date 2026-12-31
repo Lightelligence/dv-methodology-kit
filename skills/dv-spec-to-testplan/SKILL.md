@@ -17,9 +17,9 @@ Use the [spec audit checklist](references/spec-audit-checklist.md) and [testplan
 
 ## Step 1: Gather Spec Baseline & Project Context
 1. Identify the authoritative spec inputs (architecture/design spec, Confluence/Jira requirement, `.rdl`, or RTL integration header) and record the exact version/SHA.
-2. Check project adapter configuration (e.g., `adapters/<project>/profile.json` if present) for the project's test registry paths (such as Bazel `.bzl` files or UVM test directories), sequence roots, and bench naming conventions.
-3. Check `$XWIKI_DIR` (if configured, e.g., `docs/xwiki/de/` and `docs/xwiki/dv/`) for existing subsystem contracts, known spec discrepancies, and existing test/coverage architecture.
-4. Load only the matching Layer 4 protocol quirk card(s) under [protocols/](../../protocols/README.md) (`pcie.md`, `ethernet.md`, `ucie.md`, `axi_noc.md`) — never bulk-load unrelated cards.
+2. Check project configuration (e.g., `.dv-kit/profile.json` in the chip repo, see `templates/project_profile.example.json`) for the project's test registry paths (such as Bazel `.bzl` files or UVM test directories), sequence roots, and bench naming conventions.
+3. Check `$XWIKI_DIR` or project-local subsystem docs/protocol notes (if maintained in the chip repo) for existing subsystem contracts, known spec discrepancies, and existing test/coverage architecture.
+4. Load only the matching subsystem/protocol notes — never bulk-load unrelated subsystems.
 5. Inspect existing DV testcase registrations and UVM sequences/covergroups so new VPs reuse existing benches and DV testcases where appropriate instead of duplicating infrastructure.
 
 ## Step 2: Run the 10-Lens Spec Ambiguity & Gap Scan First
