@@ -22,6 +22,7 @@ TRACE_NETLIST_SCRIPT = REPO_ROOT / "skills" / "netlist-structural-check" / "scri
 CHECK_RESET_TIMING_SCRIPT = REPO_ROOT / "skills" / "reset-release-settle-check" / "scripts" / "check_reset_timing.py"
 SIM_WATCH_SCRIPT = REPO_ROOT / "skills" / "sim-heartbeat-monitor" / "scripts" / "sim_watch.py"
 EXTRACT_TP_BRIEF_SCRIPT = REPO_ROOT / "skills" / "wave-inspector" / "scripts" / "extract_tp_brief.py"
+CHECK_EDA_ENV_SCRIPT = REPO_ROOT / "skills" / "eda-env" / "scripts" / "check_eda_env.py"
 PRETOOL_SCRIPT = REPO_ROOT / "adapters" / "xinanriver" / "pretool_guard.py"
 SESSION_SCRIPT = REPO_ROOT / "adapters" / "xinanriver" / "session_env_check.py"
 
@@ -1819,6 +1820,77 @@ class TestExtractTpBrief(unittest.TestCase):
             self.assertEqual(rec_csv["vp_id"], "VP-010")
             self.assertIn("CRC error", rec_csv["detail"])
             self.assertNotIn("status", rec_csv)
+
+
+class TestCheckEdaEnv(unittest.TestCase):
+    def test_aligned_worktree_and_xverif_lsf_passes_strict(self) -> None:
+        import os
+
+        env = dict(os.environ)
+        env["PROJ_DIR"] = str(REPO_ROOT)
+        env["XVERIF_MCP_BACKEND"] = "lsf"
+        env["XVERIF_LSF_SESSION_QUEUE"] = "syn"
+        env["LSB_JOBID"] = "987654"
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(CHECK_EDA_ENV_SCRIPT),
+                "--cwd",
+                str(REPO_ROOT),
+                "--profile",
+                str(REPO_ROOT / "adapters" / "xinanriver" / "profile.json"),
+                "--check-path",
+                str(REPO_ROOT),
+                "--min-free-gb",
+                "0.01",
+                "--require-xverif-lsf",
+                "--strict",
+            ],
+            capture_output=True,
+            text=True,
+            env=env,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
+        res = json.loads(proc.stdout)
+        self.assertTrue(res["ok"])
+        self.assertTrue(res["worktree"]["proj_dir_aligned"])
+        self.assertTrue(res["lsf"]["on_compute_node"])
+        self.assertEqual(res["xverif_env"]["expected_queue"], "syn")
+
+    def test_catches_proj_dir_mismatch_tmp_path_and_missing_xverif(self) -> None:
+        import os
+
+        with tempfile.TemporaryDirectory() as td:
+            env = dict(os.environ)
+            env["PROJ_DIR"] = td
+            env.pop("XVERIF_MCP_BACKEND", None)
+            env.pop("XVERIF_LSF_SESSION_QUEUE", None)
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(CHECK_EDA_ENV_SCRIPT),
+                    "--cwd",
+                    str(REPO_ROOT),
+                    "--profile",
+                    str(REPO_ROOT / "adapters" / "xinanriver" / "profile.json"),
+                    "--check-path",
+                    "/tmp/bad_sim_out",
+                    "--require-xverif-lsf",
+                    "--strict",
+                ],
+                capture_output=True,
+                text=True,
+                env=env,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 1)
+            res = json.loads(proc.stdout)
+            self.assertFalse(res["ok"])
+            errs = " | ".join(res["errors"])
+            self.assertIn("proj_dir_mismatch", errs)
+            self.assertIn("local_tmp_path", errs)
+            self.assertIn("xverif_lsf_not_configured", errs)
 
 
 class TestPluginManifests(unittest.TestCase):
