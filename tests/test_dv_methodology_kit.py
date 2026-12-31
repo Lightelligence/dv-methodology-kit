@@ -18,6 +18,7 @@ CLASSIFY_SCRIPT = REPO_ROOT / "skills" / "dv-review" / "scripts" / "classify_dif
 AUDIT_TESTPLAN_SCRIPT = REPO_ROOT / "skills" / "dv-spec-to-testplan" / "scripts" / "audit_testplan.py"
 SUMMARIZE_COV_SCRIPT = REPO_ROOT / "skills" / "dv-coverage-closure" / "scripts" / "summarize_coverage.py"
 AUDIT_RAL_SCRIPT = REPO_ROOT / "skills" / "ral-csr-selfcheck" / "scripts" / "audit_ral.py"
+TRACE_NETLIST_SCRIPT = REPO_ROOT / "skills" / "netlist-structural-check" / "scripts" / "trace_netlist.py"
 PRETOOL_SCRIPT = REPO_ROOT / "adapters" / "xinanriver" / "pretool_guard.py"
 SESSION_SCRIPT = REPO_ROOT / "adapters" / "xinanriver" / "session_env_check.py"
 
@@ -1349,6 +1350,191 @@ class TestAuditRal(unittest.TestCase):
             self.assertEqual(la["unique_alias_addresses"], 1)
             self.assertEqual(la["alias_groups"][0]["count"], 3)
             self.assertTrue(la["alias_groups"][0]["suspected_stride_loss"])
+
+
+class TestTraceNetlist(unittest.TestCase):
+    def test_cross_hierarchy_trace_gzip_multiline_and_parity(self) -> None:
+        import gzip
+
+        nl_src = (
+            "module top (input por_rst_n, input clk, input d_in, output q_out);\n"
+            "  wire n1, rst_mid;\n"
+            "  INVD1 u_inv_top (\n"
+            "    .I(por_rst_n),\n"
+            "    .ZN(n1)\n"
+            "  );\n"
+            "  assign rst_mid = n1;\n"
+            "  sub_blk u_sub (\n"
+            "    .clk(clk),\n"
+            "    .rst_in(rst_mid),\n"
+            "    .d(d_in),\n"
+            "    .q(q_out)\n"
+            "  );\n"
+            "endmodule\n\n"
+            "module sub_blk (clk, rst_in, d, q);\n"
+            "  input clk, rst_in, d;\n"
+            "  output q;\n"
+            "  wire rst_buf, rst_loc;\n"
+            "  BUFD2 u_buf (\n"
+            "    .I(rst_in),\n"
+            "    .Z(rst_buf)\n"
+            "  );\n"
+            "  CKINVD1 u_inv_sub (\n"
+            "    .I(rst_buf),\n"
+            "    .ZN(rst_loc)\n"
+            "  );\n"
+            "  DFFCNQD1 u_state_reg (\n"
+            "    .CP(clk),\n"
+            "    .D(d),\n"
+            "    .CN(rst_loc),\n"
+            "    .Q(q)\n"
+            "  );\n"
+            "endmodule\n"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            nl_gz = Path(td) / "chip.v.gz"
+            with gzip.open(nl_gz, "wt", encoding="utf-8") as fh:
+                fh.write(nl_src)
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(TRACE_NETLIST_SCRIPT),
+                    "trace",
+                    "--netlist",
+                    str(nl_gz),
+                    "--module",
+                    "sub_blk",
+                    "--inst",
+                    "u_state_reg",
+                    "--pin",
+                    "CN",
+                    "--strict",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
+            res = json.loads(proc.stdout)
+            self.assertEqual(res["termination"], "top_level_port")
+            self.assertEqual(res["total_inversions"], 2)
+            self.assertEqual(res["parity"], "even")
+            kinds = [h["kind"] for h in res["hops"]]
+            self.assertIn("HIER_PORT_UP", kinds)
+            self.assertIn("ASSIGN", kinds)
+            self.assertEqual(kinds.count("INV"), 2)
+            self.assertEqual(kinds.count("BUF"), 1)
+
+    def test_complex_gate_stops_parity_and_scan_flops_catches_issues(self) -> None:
+        nl_src = (
+            "module blk (input clk, input rst_n, input test_rst_n, input test_mode, input scan_en_live, input d, output q0, output q1, output q2, output q3);\n"
+            "  wire rst_muxed;\n"
+            "  MUX2D1 u_dft_mux (\n"
+            "    .I0(rst_n),\n"
+            "    .I1(test_rst_n),\n"
+            "    .S(test_mode),\n"
+            "    .Z(rst_muxed)\n"
+            "  );\n"
+            "  SDFCNQD1 u_fl_mux (\n"
+            "    .CP(clk), .D(d), .SI(1'b0), .SE(1'b0), .CDN(rst_muxed), .Q(q0)\n"
+            "  );\n"
+            "  DFD1 u_fl_unreset (\n"
+            "    .CP(clk), .D(d), .Q(q1)\n"
+            "  );\n"
+            "  DFFCNQD1 u_fl_empty_pin (\n"
+            "    .CP(clk), .D(d), .CN(), .Q(q2)\n"
+            "  );\n"
+            "  SDFCNQD1 u_fl_se_live (\n"
+            "    .CP(clk), .D(d), .SI(d), .SE(scan_en_live), .CN(rst_n), .Q(q3)\n"
+            "  );\n"
+            "endmodule\n"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            nl = Path(td) / "blk.v"
+            nl.write_text(nl_src, encoding="utf-8")
+
+            # 1) trace must stop at MUX2D1 as COMPLEX_COMB and mark parity indeterminate
+            p_tr = subprocess.run(
+                [
+                    sys.executable,
+                    str(TRACE_NETLIST_SCRIPT),
+                    "trace",
+                    "--netlist",
+                    str(nl),
+                    "--module",
+                    "blk",
+                    "--inst",
+                    "u_fl_mux",
+                    "--pin",
+                    "CDN",
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            tr = json.loads(p_tr.stdout)
+            self.assertEqual(tr["termination"], "complex_comb_gate")
+            self.assertEqual(tr["parity"], "indeterminate")
+            self.assertEqual(tr["hops"][-1]["cell_type"], "MUX2D1")
+            self.assertEqual(tr["hops"][-1]["inputs"]["S"], "test_mode")
+
+            # 2) scan-flops --strict catches unreset, empty .CN(), and live SE
+            p_sc = subprocess.run(
+                [
+                    sys.executable,
+                    str(TRACE_NETLIST_SCRIPT),
+                    "scan-flops",
+                    "--netlist",
+                    str(nl),
+                    "--module",
+                    "blk",
+                    "--strict",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(p_sc.returncode, 1)
+            sc = json.loads(p_sc.stdout)
+            st = sc["summary"]
+            self.assertEqual(st["total_flops"], 4)
+            self.assertEqual(st["unreset_flop_count"], 1)
+            self.assertEqual(st["empty_pin_connection_count"], 1)
+            self.assertEqual(st["scan_enable_non_zero_count"], 1)
+            self.assertEqual(sc["unreset_flops"][0]["inst"], "u_fl_unreset")
+            self.assertEqual(sc["empty_pin_connections"][0]["pin"], "CN")
+            self.assertEqual(sc["scan_enable_issues"][0]["net"], "scan_en_live")
+
+    def test_lib_check_quotes_module_and_udp(self) -> None:
+        lib_src = (
+            "primitive udp_dff_c (Q, D, CP, CDN);\n"
+            "  output Q; reg Q;\n"
+            "  input D, CP, CDN;\n"
+            "  table\n"
+            "    ? ? 0 : ? : 0;\n"
+            "  endtable\n"
+            "endprimitive\n\n"
+            "module DFFCD1 (Q, D, CP, CD);\n"
+            "  output Q;\n"
+            "  input D, CP, CD;\n"
+            "  not (CD_i, CD);\n"
+            "  udp_dff_c u0 (Q, D, CP, CD_i);\n"
+            "endmodule\n"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            lib = Path(td) / "stdcell.v"
+            lib.write_text(lib_src, encoding="utf-8")
+            proc = subprocess.run(
+                [sys.executable, str(TRACE_NETLIST_SCRIPT), "lib-check", "--lib", str(lib), "--cell", "DFFCD1"],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            res = json.loads(proc.stdout)
+            self.assertEqual(res["found_count"], 1)
+            cell = res["cells"][0]
+            self.assertEqual(cell["internal_inversions"], [{"internal_net": "CD_i", "from_pin": "CD"}])
+            self.assertEqual(cell["referenced_primitives"][0]["primitive"], "udp_dff_c")
 
 
 class TestPluginManifests(unittest.TestCase):
