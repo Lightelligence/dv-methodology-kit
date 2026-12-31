@@ -19,6 +19,7 @@ AUDIT_TESTPLAN_SCRIPT = REPO_ROOT / "skills" / "dv-spec-to-testplan" / "scripts"
 SUMMARIZE_COV_SCRIPT = REPO_ROOT / "skills" / "dv-coverage-closure" / "scripts" / "summarize_coverage.py"
 AUDIT_RAL_SCRIPT = REPO_ROOT / "skills" / "ral-csr-selfcheck" / "scripts" / "audit_ral.py"
 TRACE_NETLIST_SCRIPT = REPO_ROOT / "skills" / "netlist-structural-check" / "scripts" / "trace_netlist.py"
+CHECK_RESET_TIMING_SCRIPT = REPO_ROOT / "skills" / "reset-release-settle-check" / "scripts" / "check_reset_timing.py"
 PRETOOL_SCRIPT = REPO_ROOT / "adapters" / "xinanriver" / "pretool_guard.py"
 SESSION_SCRIPT = REPO_ROOT / "adapters" / "xinanriver" / "session_env_check.py"
 
@@ -1535,6 +1536,99 @@ class TestTraceNetlist(unittest.TestCase):
             cell = res["cells"][0]
             self.assertEqual(cell["internal_inversions"], [{"internal_net": "CD_i", "from_pin": "CD"}])
             self.assertEqual(cell["referenced_primitives"][0]["primitive"], "udp_dff_c")
+
+
+class TestCheckResetTiming(unittest.TestCase):
+    def test_clean_reset_settle_passes_strict(self) -> None:
+        log_src = "\n".join([
+            "Command: simv +UVM_TESTNAME=periph_bringup_test +ntb_random_seed=7",
+            "UVM_INFO @ 100ns: uvm_test_top [RST] apply_reset asserted",
+            "UVM_INFO @ 200ns: uvm_test_top [RST] reset_release done",
+            "UVM_INFO @ 520ns: uvm_test_top [RST_SETTLE] reset_settled after 32 clk cycles",
+            "UVM_INFO @ 520ns: uvm_test_top [APB] apb_write addr=0x0 data=0x1",
+            "UVM_ERROR :    0",
+            "UVM_FATAL :    0",
+        ])
+        with tempfile.TemporaryDirectory() as td:
+            lp = Path(td) / "clean.log"
+            lp.write_text(log_src, encoding="utf-8")
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(CHECK_RESET_TIMING_SCRIPT),
+                    "--log",
+                    str(lp),
+                    "--clk-period-ns",
+                    "10.0",
+                    "--min-settle-cycles",
+                    "16",
+                    "--strict",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
+            res = json.loads(proc.stdout)["single"]
+            self.assertEqual(res["timing_gaps"]["reset_pulse_cycles"], 10.0)
+            self.assertEqual(res["timing_gaps"]["release_to_first_tx_cycles"], 32.0)
+            self.assertEqual(res["flags"], [])
+
+    def test_rtl_vs_gls_diff_catches_accel_collision_short_pulse_and_recovery(self) -> None:
+        rtl_src = "\n".join([
+            "Command: simv +UVM_TESTNAME=qspi_init_test +ntb_random_seed=42",
+            "UVM_INFO @ 1000ns: tb [RST] apply_reset",
+            "UVM_INFO @ 5000ns: tb [RST] reset_release done",
+            "UVM_INFO @ 5500ns: tb [QSPI] qspi_write cmd=0x06",
+            "UVM_ERROR :    0",
+        ])
+        gls_src = "\n".join([
+            "Command: simv +UVM_TESTNAME=qspi_init_test +ntb_random_seed=42 +SKIP_DPLL_LOCK +notimingcheck",
+            "UVM_INFO @ 100ns: tb [RST] apply_reset",
+            "UVM_INFO @ 120ns: tb [RST] reset_release done",
+            "UVM_INFO @ 120ns: tb [QSPI] qspi_write cmd=0x06",
+            "Warning! Timing violation $recovery( posedge CDN:120.5ns, posedge CP:120.6ns ) @ 120.5ns",
+            "UVM_INFO @ 150ns: tb [DBG] uvm_hdl_force applied to internal_rst",
+            "UVM_ERROR @ 2000ns: uvm_test_top.scb [READ_ZERO] got 0x0 exp 0xa5",
+            "UVM_ERROR :    1",
+        ])
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            rp, gp = root / "rtl.log", root / "gls.log"
+            rp.write_text(rtl_src, encoding="utf-8")
+            gp.write_text(gls_src, encoding="utf-8")
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(CHECK_RESET_TIMING_SCRIPT),
+                    "--rtl-log",
+                    str(rp),
+                    "--gls-log",
+                    str(gp),
+                    "--clk-period-ns",
+                    "10.0",
+                    "--strict",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 1)
+            res = json.loads(proc.stdout)
+            diff = res["rtl_vs_gls_diff"]
+            self.assertEqual(diff["gls_only_acceleration_plusargs"], ["+SKIP_DPLL_LOCK"])
+            self.assertEqual(diff["rtl_release_to_tx_ns"], 500.0)
+            self.assertEqual(diff["gls_release_to_tx_ns"], 0.0)
+
+            gls = res["gls"]
+            self.assertEqual(gls["timing_gaps"]["reset_pulse_cycles"], 2.0)
+            self.assertEqual(gls["timing_violations"]["near_reset_release_count"], 1)
+            flags_str = " | ".join(gls["flags"])
+            self.assertIn("zero_timestamp_collision", flags_str)
+            self.assertIn("short_reset_pulse", flags_str)
+            self.assertIn("dangerous_gls_bypass", flags_str)
+            self.assertIn("timing_violations_near_reset_release", flags_str)
+            self.assertIn("hdl_force_detected", flags_str)
 
 
 class TestPluginManifests(unittest.TestCase):
