@@ -21,6 +21,7 @@ AUDIT_RAL_SCRIPT = REPO_ROOT / "skills" / "ral-csr-selfcheck" / "scripts" / "aud
 TRACE_NETLIST_SCRIPT = REPO_ROOT / "skills" / "netlist-structural-check" / "scripts" / "trace_netlist.py"
 CHECK_RESET_TIMING_SCRIPT = REPO_ROOT / "skills" / "reset-release-settle-check" / "scripts" / "check_reset_timing.py"
 SIM_WATCH_SCRIPT = REPO_ROOT / "skills" / "sim-heartbeat-monitor" / "scripts" / "sim_watch.py"
+EXTRACT_TP_BRIEF_SCRIPT = REPO_ROOT / "skills" / "wave-inspector" / "scripts" / "extract_tp_brief.py"
 PRETOOL_SCRIPT = REPO_ROOT / "adapters" / "xinanriver" / "pretool_guard.py"
 SESSION_SCRIPT = REPO_ROOT / "adapters" / "xinanriver" / "session_env_check.py"
 
@@ -1731,6 +1732,93 @@ class TestSimWatch(unittest.TestCase):
             self.assertEqual(rc_ok, 0)
             self.assertEqual(res_ok["verdict"], "PASSED")
             self.assertNotIn("VCOMP", res_ok["run_dir"])
+
+
+class TestExtractTpBrief(unittest.TestCase):
+    def test_standard_testplan_md_and_blind_spoiler_stripping(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            md = Path(td) / "testplan.md"
+            md.write_text(
+                "## Data Path\n"
+                "| VP ID | Spec Ref | Priority | Method | Category | Verification Objective | Test Target / Seq | Checker / SVA | Coverpoint | Status |\n"
+                "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |\n"
+                "| VP-001 | Sec 3.2 | P0 | Sim | Positive | Verify 4-lane simultaneous TX/RX traffic | `eth_4lane_test`, `eth_pkg::eth_4lane_seq` | eth_scb | cg::lane_cov | Verified |\n",
+                encoding="utf-8",
+            )
+            # Match by --case in default blind mode
+            p1 = subprocess.run(
+                [sys.executable, str(EXTRACT_TP_BRIEF_SCRIPT), "--source", str(md), "--case", "eth_4lane_test", "--json"],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            recs = json.loads(p1.stdout)
+            self.assertEqual(len(recs), 1)
+            self.assertEqual(recs[0]["vp_id"], "VP-001")
+            self.assertEqual(recs[0]["schema"], "testplan_vp")
+            self.assertEqual(recs[0]["checker"], "eth_scb")
+            self.assertNotIn("status", recs[0])
+            self.assertNotIn("wave_review", recs[0])
+            self.assertNotIn("review_ref", recs[0])
+            self.assertNotIn("notes", recs[0])
+
+            # Match by --vp-id with --include-review-history
+            p2 = subprocess.run(
+                [
+                    sys.executable,
+                    str(EXTRACT_TP_BRIEF_SCRIPT),
+                    "--source",
+                    str(md),
+                    "--vp-id",
+                    "VP-001",
+                    "--include-review-history",
+                    "--json",
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            recs2 = json.loads(p2.stdout)
+            self.assertEqual(recs2[0]["status"], "Verified")
+
+    def test_legacy_cn_md_strips_all_spoilers_and_csv_supported(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            md = root / "legacy_tp.md"
+            md.write_text(
+                "## Linkup (1)\n"
+                "| 行号 | name | detail | Milestone | 随机度 | testcase反标 | status | wave_review | 波形实证链接 | 补充信息 |\n"
+                "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n"
+                "| 1 | tp_demo | check rdi handshake | M1 | directed | `demo_case_test` | pass | TRUE_PASS | reports/demo.md | SECRET_SPOILER |\n",
+                encoding="utf-8",
+            )
+            out = subprocess.run(
+                [sys.executable, str(EXTRACT_TP_BRIEF_SCRIPT), "--source", str(md), "--case", "demo_case_test", "--json"],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            rec = json.loads(out.stdout)[0]
+            self.assertEqual(rec["name"], "tp_demo")
+            for spoiler_key in ("notes", "wave_review", "review_ref", "status"):
+                self.assertNotIn(spoiler_key, rec)
+
+            csv_p = root / "tp.csv"
+            csv_p.write_text(
+                "VP ID,Spec Ref,Priority,Method,Category,Verification Objective,Test Target / Seq,Checker / SVA,Coverpoint,Status\n"
+                "VP-010,Sec 5.1,P0,Sim,Negative,Inject CRC error and recover,crc_err_test,crc_scb,cg::crc,Planned\n",
+                encoding="utf-8",
+            )
+            out_csv = subprocess.run(
+                [sys.executable, str(EXTRACT_TP_BRIEF_SCRIPT), "--source", str(csv_p), "--case", "crc_err_test", "--json"],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            rec_csv = json.loads(out_csv.stdout)[0]
+            self.assertEqual(rec_csv["vp_id"], "VP-010")
+            self.assertIn("CRC error", rec_csv["detail"])
+            self.assertNotIn("status", rec_csv)
 
 
 class TestPluginManifests(unittest.TestCase):
