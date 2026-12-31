@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""仿真心跳监视器：判定一个 VCS 仿真作业是「在跑」「卡死」「跑完但后处理挂了」还是「已出结果」。
+"""仿真心跳监视器：判定一个 VCS 仿真作业是「在跑」「卡死」「跑完但后处理挂了」「可疑假通过」还是「已出结果」。
 
 只读文件 + 查 LSF 状态，不占 license、不碰仿真进程；`--watch` 时可周期性复查，
-`--kill-on-stall/--kill-on-post-sim-hang` 才会动 bkill。
+仅在显式传入 `--kill-on-stall` / `--kill-on-post-sim-hang` 时才会执行 bkill。
 
 用法：
   scripts/sim_watch.py --dir <regression_root>/<wt>/<run_dir>
@@ -10,64 +10,102 @@
   scripts/sim_watch.py --suffix <dir_suffix> [--worktree <worktree_path>]
   scripts/sim_watch.py --job <job_id> --watch --interval 60 --expect-ns 328288
 
-判定依据（与 util/dv/lsf_vcs_runner.sh、tb_heartbeat.sv、check_test.py 对齐）：
-  heartbeat.log  每 HB_PERIOD_S（默认 300 s）一行 "<wall_epoch> <sim>"，
-                 仿真时间不再推进时该文件停止变新（真卡死的判据）。
-  stdout.log     含 "$finish" / "V C S Simulation Report" 表示仿真本体已结束。
-  *.pass / *.err check_test.py 的两个终态标记；缺标记 = 后处理没走完。
-  exit.status    lsf_vcs_runner.sh 记录的子进程退出码（124 = 看门狗超时）。
+判定依据：
+  heartbeat.log  每 HB_PERIOD_S（默认 300 s）一行 "<wall_uptime> <sim_time>"；
+                 既检测文件停写（age_s >= stall_s），也检测 sim_time 停滞（0-delay 死循环）。
+  stdout/sim.log 含 "$finish" / "V C S Simulation Report" 表示仿真本体已结束。
+  *.pass / *.err 终态标记；存在 .pass 时仍交叉核对日志防 Fake Pass（冲突判 SUSPECT_PASS）。
+  exit.status    包装脚本记录的子进程退出码（124=看门狗超时、137=OOM/SIGKILL、140=RUNLIMIT）。
 
-退出码：0 PASSED / 1 FAILED / 2 仍在跑 / 3 卡死 / 4 跑完但后处理挂住 /
-        5 作业消失且无结果 / 6 无输出（排队或编译早期）/
-        7 回归盘写失败（配额满，见 SIM_EXIT_HANG.md）
+退出码：
+  0 PASSED / 1 FAILED / 2 仍在跑或后处理中 / 3 卡死或看门狗/限时终止 /
+  4 跑完但后处理挂住 / 5 作业消失且无结果 / 6 无输出或无目录 /
+  7 回归盘写失败（配额满） / 8 SUSPECT_PASS（.pass 与日志冲突，防 Fake Pass） /
+  9 OOM_KILLED / 10 LICENSE_ERROR
 """
 
 from __future__ import annotations
 
 import argparse
+from dataclasses import asdict, dataclass, field
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
 import time
-from dataclasses import dataclass, field, asdict
-from pathlib import Path
 
 FINISH_RE = re.compile(r"\$finish called|\$finish at simulation time|V C S   S i m u l a t i o n   R e p o r t")
 HB_LINE_RE = re.compile(r"^\s*(\d+)\s+(.+?)\s*$")
 HB_SIM_ONLY_RE = re.compile(r"^\s*(.+?)\s*$")
 UNIT_TO_NS = {"fs": 1e-6, "ps": 1e-3, "ns": 1.0, "us": 1e3, "ms": 1e6, "s": 1e9}
-UVM_SEV_RE = {"UVM_ERROR": re.compile(r"UVM_ERROR\s*:\s*(\d+)"), "UVM_FATAL": re.compile(r"UVM_FATAL\s*:\s*(\d+)")}
+UVM_SEV_RE = {
+    "UVM_ERROR": re.compile(r"UVM_ERROR\s*:\s*(\d+)"),
+    "UVM_FATAL": re.compile(r"UVM_FATAL\s*:\s*(\d+)"),
+}
 
 HEARTBEAT_TIMEOUT_RE = re.compile(r"HEARTBEAT_TIMEOUT")
-# 回归盘配额满时 VCS 会报 FILE_IO_NS / Disk quota exceeded；仿真可能因此中止，
-# 也可能卡在退出路径（2026-11-17，run5 与 SIM_EXIT_HANG.md）。
-DISK_QUOTA_RE = re.compile(r"Disk quota exceeded|Error-\[FILE_IO_NS\]|No space left on device")
-DEFAULT_STALL_S = 1800 # 与 LSF_HEARTBEAT_TIMEOUT_S 默认值一致
-DEFAULT_POST_SIM_S = 120 # check_test.py 正常几秒内出结果
-DEFAULT_STARTUP_GRACE_S = 2700 # 与 LSF_HEARTBEAT_STARTUP_GRACE_S 默认值一致
+DISK_QUOTA_RE = re.compile(r"Disk quota exceeded|Error-\[FILE_IO_NS\]|No space left on device", re.I)
+OOM_RE = re.compile(
+    r"TERM_MEMLIMIT|Out of memory|Cannot allocate memory|std::bad_alloc|VCS.*memory allocation failed|Killed by signal 9",
+    re.I,
+)
+LICENSE_RE = re.compile(
+    r"Error-\[LIC\]|License checkout failed|No license key|Cannot connect to license server|FLEXnet Licensing error",
+    re.I,
+)
+RUNLIMIT_RE = re.compile(r"TERM_RUNLIMIT|CPU time limit exceeded", re.I)
+
+DEFAULT_LOG_CANDIDATES = ("stdout.log", "sim.log", "vcs.log")
+DEFAULT_STALL_S = 1800
+DEFAULT_POST_SIM_S = 120
+DEFAULT_STARTUP_GRACE_S = 2700
 
 
 def parse_sim_ns(token: str) -> float | None:
     """把 '60000.000ns' / '3.28e+05ns' / '60000' 解析成 ns。"""
     token = token.strip()
-    m = re.match(r"^([0-9.eE+-]+)\s*([a-z]{1,2})$", token)
+    m = re.match(r"^([0-9.eE+-]+)\s*([a-zA-Z]{1,2})$", token)
     try:
         if m:
-            value, unit = float(m.group(1)), m.group(2)
+            value, unit = float(m.group(1)), m.group(2).lower()
             return value * UNIT_TO_NS.get(unit, 1.0)
         return float(token)
     except (TypeError, ValueError):
         return None
 
 
+def _compute_heartbeat_metrics(hb: Heartbeat) -> None:
+    """计算平均速率、近期速率以及尾部 sim_ns 平台停滞时长（抓 0-delay 死循环）。"""
+    if not hb.samples or not hb.wall_paced:
+        return
+    first, last = hb.samples[0], hb.samples[-1]
+    if last[0] > first[0]:
+        hb.rate_ns_per_s = (last[1] - first[1]) / (last[0] - first[0])
+    tail = hb.samples[-min(10, len(hb.samples)):]
+    if len(tail) >= 2 and tail[-1][0] > tail[0][0]:
+        hb.recent_rate_ns_per_s = (tail[-1][1] - tail[0][1]) / (tail[-1][0] - tail[0][0])
+
+    # 检测 sim_time 停滞：从尾部向前找连续相同 sim_ns 的最早墙钟采样
+    last_wall, last_sim = hb.samples[-1]
+    plateau_start_wall = last_wall
+    for wall, sim_ns in reversed(hb.samples[:-1]):
+        if sim_ns == last_sim:
+            plateau_start_wall = wall
+        else:
+            break
+    if last_wall >= plateau_start_wall:
+        hb.sim_stall_s = float(last_wall - plateau_start_wall)
+
+
 @dataclass
 class Heartbeat:
-    path: Path | None = None
-    samples: list[tuple[int, float]] = field(default_factory=list) # (wall_epoch, sim_ns)
+    path: str | None = None
+    samples: list[tuple[int, float]] = field(default_factory=list)  # (wall_uptime_s, sim_ns)
     wall_paced: bool = True
-    age_s: float | None = None # 最后一条心跳距今
+    age_s: float | None = None  # 最后一条心跳距今（基于文件 mtime）
+    sim_stall_s: float | None = None  # 尾部 sim_ns 未推进的墙钟时长（检测 0-delay 死循环）
     rate_ns_per_s: float | None = None
     recent_rate_ns_per_s: float | None = None
 
@@ -79,18 +117,24 @@ class Heartbeat:
 @dataclass
 class Report:
     run_dir: str | None = None
+    log_file: str | None = None
     job_id: str | None = None
     lsf_state: str | None = None
+    lsf_exit_reason: str | None = None
     verdict: str = "UNKNOWN"
     reason: str = ""
     exit_code: int = 6
     actions: list[str] = field(default_factory=list)
+    suspect_reasons: list[str] = field(default_factory=list)
     heartbeat: Heartbeat | None = None
     stdout_age_s: float | None = None
     stdout_size: int | None = None
     finished: bool = False
     pass_marker: str | None = None
     disk_quota: bool = False
+    oom_killed: bool = False
+    license_error: bool = False
+    runlimit_killed: bool = False
     err_marker: str | None = None
     err_reason: str | None = None
     exit_status: str | None = None
@@ -102,18 +146,20 @@ class Report:
 
 def run(cmd: list[str], timeout: int = 30) -> str:
     try:
-        return subprocess.run(cmd,
-                              stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL,
-                              text=True,
-                              timeout=timeout,
-                              check=False).stdout
+        return subprocess.run(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=timeout,
+            check=False,
+        ).stdout
     except (subprocess.SubprocessError, OSError):
         return ""
 
 
 def read_tail(path: Path, limit: int = 4_000_000) -> str:
-    """读日志尾部；1 MiB 用例的 stdout.log 也能几秒内扫完。"""
+    """读日志尾部；大日志也能快速扫描。"""
     try:
         size = path.stat().st_size
     except OSError:
@@ -125,7 +171,7 @@ def read_tail(path: Path, limit: int = 4_000_000) -> str:
 
 
 def parse_heartbeat(path: Path) -> Heartbeat:
-    hb = Heartbeat(path=path)
+    hb = Heartbeat(path=str(path))
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
@@ -141,71 +187,74 @@ def parse_heartbeat(path: Path) -> Heartbeat:
         if match and match.group(1):
             sim_ns = parse_sim_ns(match.group(1))
             if sim_ns is not None:
-                # 退化模式（无 /proc/uptime）：只有仿真时间，没有墙钟。
                 hb.wall_paced = False
                 hb.samples.append((0, sim_ns))
     if hb.samples:
-        # 第一列是 /proc/uptime（开机秒数，不是 unix epoch），只能用于求差；
-        # 「多久没心跳」一律用文件 mtime。
         try:
             hb.age_s = time.time() - path.stat().st_mtime
         except OSError:
             hb.age_s = None
-        if hb.wall_paced:
-            first, last = hb.samples[0], hb.samples[-1]
-            if last[0] > first[0]:
-                hb.rate_ns_per_s = (last[1] - first[1]) / (last[0] - first[0])
-            tail = hb.samples[-min(10, len(hb.samples)):]
-            if len(tail) >= 2 and tail[-1][0] > tail[0][0]:
-                hb.recent_rate_ns_per_s = (tail[-1][1] - tail[0][1]) / (tail[-1][0] - tail[0][0])
+        _compute_heartbeat_metrics(hb)
     return hb
 
 
-def job_state(job_id: str) -> str | None:
-    out = run(["bjobs", "-a", "-noheader", "-o", "stat", job_id]).strip().split()
-    return out[0] if out else None
+def lsf_lookup(job_id: str) -> tuple[str | None, str | None, str]:
+    """单次 bjobs 查询获取 (state, exit_reason, command)，避免折行并降低 LSF 负载。"""
+    out = run(["bjobs", "-a", "-noheader", "-o", "stat exit_reason command delimiter='|'", job_id]).strip()
+    if out and "|" in out:
+        parts = out.split("|", 2)
+        state = parts[0].strip() or None
+        exit_reason = parts[1].strip() if len(parts) > 1 else ""
+        if exit_reason in ("", "-"):
+            exit_reason = None
+        command = parts[2].strip() if len(parts) > 2 else ""
+        return state, exit_reason, command
 
-
-def job_command(job_id: str) -> str:
-    """取完整未折行的命令行。
-
-    不能用 `bjobs -l`：它按 80 列折行，会把 `--dir-suffix _prd214_run4`
-    拆成两段（实测 `--dir-suffix _prd` + `214_run4`），后缀就查不到了。
-    `-W` 又不许和 `-o`/`-l` 同用，所以只走 `-o command`。
-    """
-    return run(["bjobs", "-a", "-noheader", "-o", "command", job_id]).strip()
-
-
-def lsf_lookup(job_id: str) -> tuple[str | None, str]:
-    """返回 (状态, 命令行)。作业已被 LSF 从内存清掉时两者都可能为空。"""
-    return job_state(job_id), job_command(job_id)
+    # 兼容不支持 delimiter= 的老版 LSF
+    st_out = run(["bjobs", "-a", "-noheader", "-o", "stat", job_id]).strip().split()
+    state = st_out[0] if st_out else None
+    cmd = run(["bjobs", "-a", "-noheader", "-o", "command", job_id]).strip()
+    return state, None, cmd
 
 
 def is_run_dir(path: Path) -> bool:
-    """只认仿真运行目录：名字含 __vcs__，且至少落了 stdout.log/heartbeat.log/sim.sh 之一。
-    这样不会把 <bench>__VCS_VCOMP<label> 编译目录当成运行目录。"""
+    """识别仿真运行目录：排除编译目录（VCOMP / simv.daidir）与 .lock，兼容任意项目命名。"""
     if not path.is_dir() or path.name.endswith(".lock"):
         return False
-    if "__vcs__" not in path.name:
+    upper_name = path.name.upper()
+    if "VCOMP" in upper_name or upper_name.endswith(".DAIDIR"):
         return False
-    return any((path / name).exists() for name in ("stdout.log", "heartbeat.log", "sim.sh"))
+    return any(
+        (path / name).exists()
+        for name in ("stdout.log", "sim.log", "vcs.log", "heartbeat.log", "sim.sh")
+    )
 
 
-def resolve_dir_from_job(job_id: str, regression_root: Path) -> tuple[Path | None, str | None]:
-    state = job_state(job_id)
-    command = job_command(job_id)
+def find_log_file(run_dir: Path, preferred: str | None = None) -> Path:
+    if preferred:
+        return run_dir / preferred
+    for name in DEFAULT_LOG_CANDIDATES:
+        cand = run_dir / name
+        if cand.is_file():
+            return cand
+    return run_dir / "stdout.log"
+
+
+def resolve_dir_from_command(command: str, regression_root: Path) -> Path | None:
     suffix_match = re.search(r"--dir-suffix[= ]+(\S+)", command)
-    if not suffix_match:
-        return None, state
+    if not suffix_match or not regression_root.is_dir():
+        return None
     suffix = suffix_match.group(1).strip("\"'")
     candidates = [p for p in regression_root.glob(f"*/*{suffix}") if is_run_dir(p)]
     if not candidates:
         candidates = [p for p in regression_root.glob(f"*{suffix}") if is_run_dir(p)]
-    candidates.sort(key=lambda p: (p / "stdout.log").stat().st_mtime if (p / "stdout.log").exists() else 0)
-    return (candidates[-1] if candidates else None), state
+    candidates.sort(key=lambda p: find_log_file(p).stat().st_mtime if find_log_file(p).exists() else 0)
+    return candidates[-1] if candidates else None
 
 
 def resolve_dir_from_suffix(suffix: str, worktree: Path | None, regression_root: Path) -> Path | None:
+    if not regression_root.is_dir():
+        return None
     roots = [regression_root / worktree.name] if worktree else list(regression_root.iterdir())
     candidates: list[Path] = []
     for root in roots:
@@ -216,13 +265,12 @@ def resolve_dir_from_suffix(suffix: str, worktree: Path | None, regression_root:
     return candidates[0] if candidates else None
 
 
-STDOUT_HB_RE = re.compile(r"TEST_HEARTBEAT:\s*(?:wall=(\d+)\s+)?sim=([0-9.eE+-]+\s*[a-z]{1,2}|[0-9.eE+-]+)")
+STDOUT_HB_RE = re.compile(r"TEST_HEARTBEAT:\s*(?:wall=(\d+)\s+)?sim=([0-9.eE+-]+\s*[a-zA-Z]{1,2}|[0-9.eE+-]+)")
 
 
 def parse_stdout_heartbeat(path: Path, text: str) -> Heartbeat:
-    """heartbeat.log 缺失时的回退：tb_heartbeat 也会往 stdout.log 打
-    `TEST_HEARTBEAT: wall=<uptime> sim=<time>`。"""
-    hb = Heartbeat()
+    """heartbeat.log 缺失时的回退：从日志中的 `TEST_HEARTBEAT: wall=<uptime> sim=<time>` 解析。"""
+    hb = Heartbeat(path=str(path))
     try:
         hb.age_s = time.time() - path.stat().st_mtime
     except OSError:
@@ -235,13 +283,8 @@ def parse_stdout_heartbeat(path: Path, text: str) -> Heartbeat:
         if not wall:
             hb.wall_paced = False
         hb.samples.append((wall, sim_ns))
-    if hb.samples and hb.wall_paced:
-        first, last = hb.samples[0], hb.samples[-1]
-        if last[0] > first[0]:
-            hb.rate_ns_per_s = (last[1] - first[1]) / (last[0] - first[0])
-        tail = hb.samples[-min(10, len(hb.samples)):]
-        if len(tail) >= 2 and tail[-1][0] > tail[0][0]:
-            hb.recent_rate_ns_per_s = (tail[-1][1] - tail[0][1]) / (tail[-1][0] - tail[0][0])
+    if hb.samples:
+        _compute_heartbeat_metrics(hb)
     return hb
 
 
@@ -259,12 +302,13 @@ def classify(report: Report, args: argparse.Namespace) -> None:
             report.reason = "找不到运行目录（作业可能还没落地或目录名不匹配）"
         return
 
-    stdout = run_dir / "stdout.log"
+    log_path = find_log_file(run_dir, getattr(args, "log_name", None))
+    report.log_file = str(log_path)
     tail = ""
-    if stdout.is_file():
-        report.stdout_age_s = time.time() - stdout.stat().st_mtime
-        report.stdout_size = stdout.stat().st_size
-        tail = read_tail(stdout)
+    if log_path.is_file():
+        report.stdout_age_s = time.time() - log_path.stat().st_mtime
+        report.stdout_size = log_path.stat().st_size
+        tail = read_tail(log_path)
         report.finished = bool(FINISH_RE.search(tail))
         for name, regex in UVM_SEV_RE.items():
             match = None
@@ -279,15 +323,20 @@ def classify(report: Report, args: argparse.Namespace) -> None:
         if HEARTBEAT_TIMEOUT_RE.search(tail):
             report.reason = "日志里已有 HEARTBEAT_TIMEOUT（看门狗判定过心跳停止）"
         report.disk_quota = bool(DISK_QUOTA_RE.search(tail))
+        report.oom_killed = bool(OOM_RE.search(tail))
+        report.license_error = bool(LICENSE_RE.search(tail))
+        report.runlimit_killed = bool(RUNLIMIT_RE.search(tail))
 
     hb_path = run_dir / "heartbeat.log"
     if hb_path.is_file():
         report.heartbeat = parse_heartbeat(hb_path)
     elif tail:
-        report.heartbeat = parse_stdout_heartbeat(stdout, tail)
+        report.heartbeat = parse_stdout_heartbeat(log_path, tail)
 
-    for marker, attr in ((stdout.with_suffix(".log.pass"), "pass_marker"), (stdout.with_suffix(".log.err"),
-                                                                            "err_marker")):
+    for marker, attr in (
+        (Path(f"{log_path}.pass"), "pass_marker"),
+        (Path(f"{log_path}.err"), "err_marker"),
+    ):
         if marker.is_file():
             setattr(report, attr, str(marker))
 
@@ -304,20 +353,55 @@ def classify(report: Report, args: argparse.Namespace) -> None:
         report.exit_status = status_file.read_text(encoding="utf-8", errors="replace").strip()
         break
 
+    # 结合 exit.status 与 LSF exit_reason 识别 OOM / RUNLIMIT
+    lsf_reason = report.lsf_exit_reason or ""
+    if report.exit_status == "137" or "TERM_MEMLIMIT" in lsf_reason.upper():
+        report.oom_killed = True
+    if report.exit_status == "140" or "TERM_RUNLIMIT" in lsf_reason.upper():
+        report.runlimit_killed = True
+
     stall_s = args.stall_s
     post_sim_s = args.post_sim_s
     startup_grace_s = args.startup_grace_s
 
     if report.pass_marker:
-        report.verdict, report.exit_code = "PASSED", 0
-        report.reason = "check_test 已写 .pass"
+        # Anti-Fake-Pass：即使存在 .pass，也必须交叉核对日志一致性
+        if log_path.is_file():
+            if report.uvm_errors is not None and report.uvm_errors > 0:
+                report.suspect_reasons.append(f"UVM_ERROR={report.uvm_errors}")
+            if report.uvm_fatals is not None and report.uvm_fatals > 0:
+                report.suspect_reasons.append(f"UVM_FATAL={report.uvm_fatals}")
+            if report.disk_quota:
+                report.suspect_reasons.append("disk_quota_error_in_log")
+            if report.license_error:
+                report.suspect_reasons.append("license_error_in_log")
+            if not report.finished:
+                report.suspect_reasons.append("missing_vcs_finish_signature")
+        if report.suspect_reasons:
+            report.verdict, report.exit_code = "SUSPECT_PASS", 8
+            report.reason = f"存在 .pass 标记但与日志冲突（Fake Pass 风险）：{', '.join(report.suspect_reasons)}"
+            report.actions.append("严禁当 PASS 采信：请用 dv-triage-debug / parse_vcs_log.py --strict 复核日志")
+        else:
+            report.verdict, report.exit_code = "PASSED", 0
+            report.reason = "check_test 已写 .pass 且日志核验一致"
     elif report.err_marker:
         report.verdict, report.exit_code = "FAILED", 1
         report.reason = f"check_test 已写 .err：{report.err_reason}"
     elif report.disk_quota:
         report.verdict, report.exit_code = "DISK_QUOTA", 7
-        report.reason = ("日志里有 VCS 文件写入失败（Disk quota exceeded / FILE_IO_NS）："
-                         "不是用例问题，先清理回归目录磁盘空间")
+        report.reason = (
+            "日志里有 VCS 文件写入失败（Disk quota exceeded / FILE_IO_NS）："
+            "不是用例问题，先清理回归目录磁盘空间"
+        )
+    elif report.license_error:
+        report.verdict, report.exit_code = "LICENSE_ERROR", 10
+        report.reason = "VCS License 检出失败或掉线（非用例功能问题），核查 License 服务器后重跑"
+    elif report.oom_killed:
+        report.verdict, report.exit_code = "OOM_KILLED", 9
+        report.reason = "仿真进程因内存超限被终止（TERM_MEMLIMIT / OOM / exit 137），检查内存泄漏或调高 LSF 内存限额"
+    elif report.runlimit_killed:
+        report.verdict, report.exit_code = "RUNLIMIT_KILLED", 3
+        report.reason = "作业触及 LSF RUNLIMIT 被终止（TERM_RUNLIMIT / exit 140）"
     elif report.exit_status == "124" or (report.reason and "HEARTBEAT_TIMEOUT" in report.reason):
         report.verdict, report.exit_code = "KILLED_BY_WATCHDOG", 3
         report.reason = "看门狗以心跳超时终止（exit 124）"
@@ -325,16 +409,36 @@ def classify(report: Report, args: argparse.Namespace) -> None:
         stale = report.stdout_age_s if report.stdout_age_s is not None else 0.0
         if stale >= post_sim_s:
             report.verdict, report.exit_code = "POST_SIM_HANG", 4
-            report.reason = (f"仿真已 $finish（日志 {int(stale)} s 未更新），"
-                             f"但没有 .pass/.err —— 卡在后处理（check_test/simv 退出）")
+            report.reason = (
+                f"仿真已 $finish（日志 {int(stale)} s 未更新），"
+                f"但没有 .pass/.err —— 卡在后处理（check_test/simv 退出）"
+            )
         else:
             report.verdict, report.exit_code = "POST_SIM_PROCESSING", 2
             report.reason = f"仿真已 $finish，正在做后处理（{int(stale)} s）"
     elif report.lsf_state in {"EXIT", "DONE"}:
         report.verdict, report.exit_code = "LSF_EXITED_NO_RESULT", 5
-        report.reason = "LSF 作业已结束，但既没有 .pass/.err，也没有 $finish 签名"
-    elif (report.heartbeat and report.heartbeat.samples and report.heartbeat.age_s is not None
-          and report.heartbeat.age_s >= stall_s):
+        extra = f"（exit_reason={report.lsf_exit_reason}）" if report.lsf_exit_reason else ""
+        report.reason = f"LSF 作业已结束，但既没有 .pass/.err，也没有 $finish 签名{extra}"
+    elif (
+        report.heartbeat
+        and report.heartbeat.samples
+        and report.heartbeat.wall_paced
+        and report.heartbeat.sim_stall_s is not None
+        and report.heartbeat.sim_stall_s >= stall_s
+    ):
+        report.verdict, report.exit_code = "STALLED", 3
+        sim_txt = f"{report.heartbeat.last_sim_ns:,.3f} ns" if report.heartbeat.last_sim_ns is not None else "?"
+        report.reason = (
+            f"仿真时间停滞在 {sim_txt} 已持续 {int(report.heartbeat.sim_stall_s)} s"
+            f"（阈值 {stall_s} s，疑似 0-delay delta 死循环）"
+        )
+    elif (
+        report.heartbeat
+        and report.heartbeat.samples
+        and report.heartbeat.age_s is not None
+        and report.heartbeat.age_s >= stall_s
+    ):
         what = "心跳" if report.heartbeat.wall_paced else "心跳/日志 mtime"
         report.verdict, report.exit_code = "STALLED", 3
         report.reason = f"{what}已停止 {int(report.heartbeat.age_s)} s（阈值 {stall_s} s），仿真时间不再推进"
@@ -342,7 +446,7 @@ def classify(report: Report, args: argparse.Namespace) -> None:
         report.verdict, report.exit_code = "RUNNING", 2
         rate = report.heartbeat.recent_rate_ns_per_s or report.heartbeat.rate_ns_per_s
         report.reason = f"心跳正常（{int(report.heartbeat.age_s or 0)} s 前）"
-        if rate and args.expect_ns and report.heartbeat.last_sim_ns is not None:
+        if rate and rate > 0 and args.expect_ns and report.heartbeat.last_sim_ns is not None:
             remain = args.expect_ns - report.heartbeat.last_sim_ns
             if remain > 0:
                 report.eta_s = remain / rate
@@ -365,37 +469,51 @@ def classify(report: Report, args: argparse.Namespace) -> None:
         else:
             report.actions.append("未加 --kill-on-*，只报警不动手")
     if report.verdict == "POST_SIM_HANG" and report.uvm_errors == 0 and report.uvm_fatals == 0:
-        report.actions.append("日志 UVM_ERROR/UVM_FATAL=0：可以用 stdout.log 取数，"
-                              "但按本项目口径不得当 PASS 证据（缺 .pass）")
+        report.actions.append(
+            "日志 UVM_ERROR/UVM_FATAL=0：可以提取日志统计值，"
+            "但按 Anti-Fake-Pass 口径不得当 PASS 证据（缺 .pass）"
+        )
 
 
 def print_report(report: Report, as_json: bool) -> None:
     if as_json:
         payload = asdict(report)
         payload["heartbeat"] = asdict(report.heartbeat) if report.heartbeat else None
-        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        print(json.dumps(payload, ensure_ascii=False, indent=2, default=str))
         return
 
     print(f"verdict   : {report.verdict}  (exit {report.exit_code})")
     print(f"reason    : {report.reason}")
     if report.job_id:
-        print(f"lsf       : job {report.job_id} state={report.lsf_state or '?'}")
+        er = f" exit_reason={report.lsf_exit_reason}" if report.lsf_exit_reason else ""
+        print(f"lsf       : job {report.job_id} state={report.lsf_state or '?'}{er}")
     if report.run_dir:
         print(f"run dir   : {report.run_dir}")
     if report.heartbeat and report.heartbeat.samples:
         hb = report.heartbeat
         sim_txt = f"{hb.last_sim_ns:,.0f} ns" if hb.last_sim_ns is not None else "-"
         pace = "" if hb.wall_paced else "（无墙钟列，按 mtime 判定）"
-        print(f"heartbeat : {len(hb.samples)} samples, last {int(hb.age_s or 0)} s ago, "
-              f"sim={sim_txt}{pace}")
+        stall_txt = f", flat={int(hb.sim_stall_s)} s" if hb.sim_stall_s and hb.sim_stall_s > 0 else ""
+        print(
+            f"heartbeat : {len(hb.samples)} samples, last {int(hb.age_s or 0)} s ago, "
+            f"sim={sim_txt}{stall_txt}{pace}"
+        )
         if hb.rate_ns_per_s:
-            print(f"rate      : {hb.rate_ns_per_s / 1e3:,.3f} us/s avg" +
-                  (f" / {hb.recent_rate_ns_per_s / 1e3:,.3f} us/s recent" if hb.recent_rate_ns_per_s else ""))
+            print(
+                f"rate      : {hb.rate_ns_per_s / 1e3:,.3f} us/s avg"
+                + (
+                    f" / {hb.recent_rate_ns_per_s / 1e3:,.3f} us/s recent"
+                    if hb.recent_rate_ns_per_s
+                    else ""
+                )
+            )
     if report.eta_s:
         print(f"eta       : {report.eta_s / 3600:,.2f} h (按 --expect-ns 线性外推)")
     if report.stdout_age_s is not None:
-        print(f"stdout    : {report.stdout_size:,} B, {int(report.stdout_age_s)} s 前更新, "
-              f"finished={report.finished}")
+        print(
+            f"stdout    : {report.stdout_size:,} B, {int(report.stdout_age_s)} s 前更新, "
+            f"finished={report.finished}"
+        )
     if report.uvm_errors is not None or report.uvm_fatals is not None:
         print(f"uvm       : UVM_ERROR={report.uvm_errors} UVM_FATAL={report.uvm_fatals}")
     if report.pass_marker:
@@ -408,30 +526,37 @@ def print_report(report: Report, as_json: bool) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="VCS 仿真心跳监视器（只读 + 可选 bkill）")
-    parser.add_argument("--dir", help="运行目录（含 stdout.log/heartbeat.log）")
+    parser.add_argument("--dir", help="运行目录（含 stdout.log/sim.log/heartbeat.log）")
+    parser.add_argument("--log-name", default=None, help="指定主日志文件名（默认自动探测 stdout.log/sim.log/vcs.log）")
     parser.add_argument("--job", help="LSF job id")
-    parser.add_argument("--suffix", help="运行目录的 --dir-suffix（如 _prd214_run4）")
+    parser.add_argument("--suffix", help="运行目录的 --dir-suffix（如 _run4）")
     parser.add_argument("--worktree", help="worktree 路径，用于把 regression 根定位到 <regression_root>/<worktree 名>")
     parser.add_argument(
         "--regression-root",
         default=f"{os.environ.get('SIMRESULTS', '/nfs/regression').rstrip('/')}/{os.environ.get('USER', '')}",
         help="回归根目录（默认 $SIMRESULTS/$USER 或 /nfs/regression/$USER）",
     )
-    parser.add_argument("--stall-s",
-                        type=int,
-                        default=DEFAULT_STALL_S,
-                        help=f"心跳停止多久判卡死（默认 {DEFAULT_STALL_S}，与 LSF_HEARTBEAT_TIMEOUT_S 一致）")
-    parser.add_argument("--post-sim-s",
-                        type=int,
-                        default=DEFAULT_POST_SIM_S,
-                        help=f"$finish 后多久没出 .pass/.err 判后处理挂住（默认 {DEFAULT_POST_SIM_S}）")
-    parser.add_argument("--startup-grace-s",
-                        type=int,
-                        default=DEFAULT_STARTUP_GRACE_S,
-                        help=f"无心跳/无输出宽限（默认 {DEFAULT_STARTUP_GRACE_S}）")
+    parser.add_argument(
+        "--stall-s",
+        type=int,
+        default=DEFAULT_STALL_S,
+        help=f"心跳停止或 sim_time 停滞多久判卡死（默认 {DEFAULT_STALL_S} s）",
+    )
+    parser.add_argument(
+        "--post-sim-s",
+        type=int,
+        default=DEFAULT_POST_SIM_S,
+        help=f"$finish 后多久没出 .pass/.err 判后处理挂住（默认 {DEFAULT_POST_SIM_S} s）",
+    )
+    parser.add_argument(
+        "--startup-grace-s",
+        type=int,
+        default=DEFAULT_STARTUP_GRACE_S,
+        help=f"无心跳/无输出宽限（默认 {DEFAULT_STARTUP_GRACE_S} s）",
+    )
     parser.add_argument("--expect-ns", type=float, help="预期仿真终点（ns），给了就外推 ETA")
     parser.add_argument("--watch", action="store_true", help="周期性复查")
-    parser.add_argument("--interval", type=int, default=300, help="--watch 的周期秒数（默认 300，与心跳周期一致）")
+    parser.add_argument("--interval", type=int, default=300, help="--watch 的周期秒数（默认 300）")
     parser.add_argument("--json", action="store_true", help="输出 JSON")
     parser.add_argument("--kill-on-stall", action="store_true", help="判 STALLED 时 bkill")
     parser.add_argument("--kill-on-post-sim-hang", action="store_true", help="判 POST_SIM_HANG 时 bkill")
@@ -446,11 +571,11 @@ def main(argv: list[str] | None = None) -> int:
     while True:
         report = Report(job_id=args.job)
         if args.job:
-            state, _ = lsf_lookup(args.job)
+            state, exit_reason, cmd = lsf_lookup(args.job)
             report.lsf_state = state
+            report.lsf_exit_reason = exit_reason
             if not args.dir and not args.suffix:
-                found, state2 = resolve_dir_from_job(args.job, regression_root)
-                report.lsf_state = state or state2
+                found = resolve_dir_from_command(cmd, regression_root)
                 report.run_dir = str(found) if found else None
         if args.dir:
             report.run_dir = str(Path(args.dir).resolve())
@@ -462,7 +587,7 @@ def main(argv: list[str] | None = None) -> int:
         classify(report, args)
         print_report(report, args.json)
 
-        if not args.watch or report.exit_code in {0, 1, 3, 4, 5, 6, 7}:
+        if not args.watch or report.exit_code != 2:
             return report.exit_code
         print(f"--- {time.strftime('%H:%M:%S')} 下一轮 {args.interval}s 后 ---", flush=True)
         time.sleep(args.interval)

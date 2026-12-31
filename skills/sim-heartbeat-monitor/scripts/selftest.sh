@@ -10,12 +10,10 @@ watch="$here/sim_watch.py"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/simwatch.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 
-# sim_watch.py 用了 `from __future__ import annotations`，解析期就要求 Python >= 3.7；
-# 机器上 /usr/bin/python3 是 3.6.8，直接跑只会得到一行难懂的 SyntaxError。
 PY="${PYTHON:-python3}"
 if ! "$PY" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 7) else 1)' 2>/dev/null; then
   echo "ERROR: 需要 Python >= 3.7，当前 $PY 是 $("$PY" -V 2>&1)。" >&2
-  echo "       先激活 Python >= 3.7 环境（如 source env/digital_env.sh），或用 PYTHON=<路径> 指定。" >&2
+  echo "       先激活 Python >= 3.7 环境，或用 PYTHON=<路径> 指定。" >&2
   exit 1
 fi
 
@@ -33,10 +31,10 @@ expect() {
   local got
   got=$(sed -n 's/^verdict *: *\([A-Z_]*\).*/\1/p' <<<"$out")
   if [[ "$rc" == "$want_rc" && "$got" == "$want_verdict" ]]; then
-    printf 'ok   %-22s exit=%s verdict=%s\n' "$name" "$rc" "$got"
+    printf 'ok   %-24s exit=%s verdict=%s\n' "$name" "$rc" "$got"
     pass=$((pass + 1))
   else
-    printf 'FAIL %-22s exit=%s(want %s) verdict=%s(want %s)\n' \
+    printf 'FAIL %-24s exit=%s(want %s) verdict=%s(want %s)\n' \
       "$name" "$rc" "$want_rc" "$got" "$want_verdict"
     sed 's/^/     | /' <<<"$out"
     fail=$((fail + 1))
@@ -56,11 +54,21 @@ CPU Time:   6150.540 seconds;       Data structure size: 1037.2Mb
 EOF
 }
 
-# 1) PASSED：有 .pass
+# 1) PASSED：有 .pass 且日志一致
 d=$tmp/passed; mkdir -p "$d"
 mk_finish_log "$d/stdout.log"
 printf 'node1\nNo Err found\n' >"$d/stdout.log.pass"
 expect passed 0 PASSED -- --dir "$d"
+
+# 1b) SUSPECT_PASS：有 .pass 但日志存在 UVM_ERROR > 0（防 Fake Pass）
+d=$tmp/suspect; mkdir -p "$d"
+cat >"$d/stdout.log" <<'EOF'
+UVM_ERROR :    2
+UVM_FATAL :    0
+$finish at simulation time  1000.0ns
+EOF
+printf 'node1\nNo Err found\n' >"$d/stdout.log.pass"
+expect suspect-pass 8 SUSPECT_PASS -- --dir "$d"
 
 # 2) FAILED：有 .err（跑完但命中 error-pattern）
 d=$tmp/failed; mkdir -p "$d"
@@ -86,6 +94,12 @@ printf '100000 61000.000ns\n100300 62000.000ns\n100600 63000.000ns\n' >"$d/heart
 touch -d '2 hours ago' "$d/heartbeat.log" "$d/stdout.log"
 expect stalled 3 STALLED -- --dir "$d" --stall-s 1800
 
+# 5b) STALLED（0-delay delta 死循环）：heartbeat.log 刚更新但 sim_time 停滞超过 stall-s
+d=$tmp/delta_stall; mkdir -p "$d"
+printf 'UVM_INFO running\n' >"$d/stdout.log"
+printf '100000 50000.000ns\n100900 50000.000ns\n102000 50000.000ns\n' >"$d/heartbeat.log"
+expect stalled-zero-delta 3 STALLED -- --dir "$d" --stall-s 1800
+
 # 6) RUNNING：心跳是新的（用 stdout.log 的 TEST_HEARTBEAT 回退路径，无 heartbeat.log）
 d=$tmp/running; mkdir -p "$d"
 {
@@ -95,14 +109,18 @@ d=$tmp/running; mkdir -p "$d"
 } >"$d/stdout.log"
 expect running-stdout-fb 2 RUNNING -- --dir "$d"
 
-# 7) RUNNING + ETA：给 --expect-ns 时应外推出 eta
+# 7) RUNNING + ETA + --json（含 heartbeat.log 验证 JSON 序列化无 Path 报错）
 d=$tmp/eta; mkdir -p "$d"
 printf '100000 100000.000ns\n100100 110000.000ns\n' >"$d/heartbeat.log"
 printf 'x\n' >"$d/stdout.log"
 "$PY" "$watch" --dir "$d" --expect-ns 200000 >"$tmp/eta.out" 2>&1
 grep -q '^eta' "$tmp/eta.out" \
-  && { printf 'ok   %-22s\n' "eta-extrapolation"; pass=$((pass + 1)); } \
-  || { printf 'FAIL %-22s\n' "eta-extrapolation"; sed 's/^/     | /' "$tmp/eta.out"; fail=$((fail + 1)); }
+  && { printf 'ok   %-24s\n' "eta-extrapolation"; pass=$((pass + 1)); } \
+  || { printf 'FAIL %-24s\n' "eta-extrapolation"; sed 's/^/     | /' "$tmp/eta.out"; fail=$((fail + 1)); }
+
+"$PY" "$watch" --dir "$d" --json | "$PY" -c 'import json,sys; d=json.load(sys.stdin); assert d["verdict"]=="RUNNING"' \
+  && { printf 'ok   %-24s\n' "json-with-heartbeat"; pass=$((pass + 1)); } \
+  || { printf 'FAIL %-24s\n' "json-with-heartbeat"; fail=$((fail + 1)); }
 
 # 8) STARTING：没有心跳、日志刚更新
 d=$tmp/starting; mkdir -p "$d"
@@ -121,10 +139,21 @@ printf 'nothing here\n' >"$d/stdout.log"
 touch -d '3 hours ago' "$d/stdout.log"
 expect no-output 6 NO_OUTPUT -- --dir "$d" --startup-grace-s 2700
 
-# 10b) DISK_QUOTA：VCS 报文件写入失败（配额满），不是用例问题
+# 10b) DISK_QUOTA：VCS 报文件写入失败（配额满）
 d=$tmp/quota; mkdir -p "$d"
-printf 'running\nError-[FILE_IO_NS] File I/O error\n  An error occurred while performing fclose on file x.\n  Disk quota exceeded\n' >"$d/stdout.log"
+printf 'running\nError-[FILE_IO_NS] File I/O error\n  Disk quota exceeded\n' >"$d/stdout.log"
 expect disk-quota 7 DISK_QUOTA -- --dir "$d"
+
+# 10c) OOM_KILLED
+d=$tmp/oom; mkdir -p "$d"
+printf 'running\nCannot allocate memory\n' >"$d/stdout.log"
+printf '137\n' >"$d/exit.status"
+expect oom-killed 9 OOM_KILLED -- --dir "$d"
+
+# 10d) LICENSE_ERROR
+d=$tmp/lic; mkdir -p "$d"
+printf 'Error-[LIC] No license key for VCS\n' >"$d/stdout.log"
+expect license-error 10 LICENSE_ERROR -- --dir "$d"
 
 # 11) NO_RUN_DIR：目录不存在且没有 LSF 作业
 expect no-run-dir 6 NO_RUN_DIR -- --dir "$tmp/does-not-exist"
@@ -135,16 +164,16 @@ mk_finish_log "$tmp/reg/thu/wt/sys_tb__vcs__t__1_ok/stdout.log"
 printf 'node1\nNo Err found\n' >"$tmp/reg/thu/wt/sys_tb__vcs__t__1_ok/stdout.log.pass"
 out=$("$PY" "$watch" --suffix _ok --worktree "$tmp/reg/thu/wt" --regression-root "$tmp/reg/thu" 2>&1)
 grep -q 'PASSED' <<<"$out" && ! grep -q 'VCOMP' <<<"$out" \
-  && { printf 'ok   %-22s\n' "run-dir-filter"; pass=$((pass + 1)); } \
-  || { printf 'FAIL %-22s\n' "run-dir-filter"; sed 's/^/     | /' <<<"$out"; fail=$((fail + 1)); }
+  && { printf 'ok   %-24s\n' "run-dir-filter"; pass=$((pass + 1)); } \
+  || { printf 'FAIL %-24s\n' "run-dir-filter"; sed 's/^/     | /' <<<"$out"; fail=$((fail + 1)); }
 
 # 13) --watch：RUNNING 时应继续循环并打印下一轮提示（3 s 内至少两轮）
 timeout 3 "$PY" "$watch" --dir "$tmp/running" --watch --interval 1 >"$tmp/watch.out" 2>&1
 if (($(grep -c '下一轮' "$tmp/watch.out") >= 2)) && grep -q 'RUNNING' "$tmp/watch.out"; then
-  printf 'ok   %-22s\n' "watch-loop"
+  printf 'ok   %-24s\n' "watch-loop"
   pass=$((pass + 1))
 else
-  printf 'FAIL %-22s\n' "watch-loop"
+  printf 'FAIL %-24s\n' "watch-loop"
   sed 's/^/     | /' "$tmp/watch.out"
   fail=$((fail + 1))
 fi

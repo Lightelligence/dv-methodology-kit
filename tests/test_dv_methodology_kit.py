@@ -20,6 +20,7 @@ SUMMARIZE_COV_SCRIPT = REPO_ROOT / "skills" / "dv-coverage-closure" / "scripts" 
 AUDIT_RAL_SCRIPT = REPO_ROOT / "skills" / "ral-csr-selfcheck" / "scripts" / "audit_ral.py"
 TRACE_NETLIST_SCRIPT = REPO_ROOT / "skills" / "netlist-structural-check" / "scripts" / "trace_netlist.py"
 CHECK_RESET_TIMING_SCRIPT = REPO_ROOT / "skills" / "reset-release-settle-check" / "scripts" / "check_reset_timing.py"
+SIM_WATCH_SCRIPT = REPO_ROOT / "skills" / "sim-heartbeat-monitor" / "scripts" / "sim_watch.py"
 PRETOOL_SCRIPT = REPO_ROOT / "adapters" / "xinanriver" / "pretool_guard.py"
 SESSION_SCRIPT = REPO_ROOT / "adapters" / "xinanriver" / "session_env_check.py"
 
@@ -1629,6 +1630,107 @@ class TestCheckResetTiming(unittest.TestCase):
             self.assertIn("dangerous_gls_bypass", flags_str)
             self.assertIn("timing_violations_near_reset_release", flags_str)
             self.assertIn("hdl_force_detected", flags_str)
+
+
+class TestSimWatch(unittest.TestCase):
+    def _run_watch(self, *args: str) -> tuple[int, dict]:
+        proc = subprocess.run(
+            [sys.executable, str(SIM_WATCH_SCRIPT), *args, "--json"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertTrue(proc.stdout.strip(), msg=f"empty stdout, stderr={proc.stderr}")
+        return proc.returncode, json.loads(proc.stdout)
+
+    def test_passed_and_json_with_heartbeat_serializes_cleanly(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            (d / "stdout.log").write_text(
+                "UVM_ERROR :    0\nUVM_FATAL :    0\n$finish at simulation time 5000ns\n",
+                encoding="utf-8",
+            )
+            (d / "stdout.log.pass").write_text("No Err found\n", encoding="utf-8")
+            (d / "heartbeat.log").write_text("1000 1000ns\n1300 5000ns\n", encoding="utf-8")
+            rc, res = self._run_watch("--dir", str(d))
+            self.assertEqual(rc, 0)
+            self.assertEqual(res["verdict"], "PASSED")
+            self.assertIsInstance(res["heartbeat"]["path"], str)
+
+    def test_suspect_pass_when_pass_marker_conflicts_with_log(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            d1 = root / "err_in_log"
+            d1.mkdir()
+            (d1 / "stdout.log").write_text(
+                "UVM_ERROR :    2\nUVM_FATAL :    0\n$finish at simulation time 1000ns\n",
+                encoding="utf-8",
+            )
+            (d1 / "stdout.log.pass").write_text("stale pass\n", encoding="utf-8")
+            rc1, res1 = self._run_watch("--dir", str(d1))
+            self.assertEqual(rc1, 8)
+            self.assertEqual(res1["verdict"], "SUSPECT_PASS")
+            self.assertIn("UVM_ERROR=2", res1["suspect_reasons"])
+
+            d2 = root / "no_finish"
+            d2.mkdir()
+            (d2 / "stdout.log").write_text("UVM_INFO booting...\n", encoding="utf-8")
+            (d2 / "stdout.log.pass").write_text("bogus pass\n", encoding="utf-8")
+            rc2, res2 = self._run_watch("--dir", str(d2))
+            self.assertEqual(rc2, 8)
+            self.assertEqual(res2["verdict"], "SUSPECT_PASS")
+            self.assertIn("missing_vcs_finish_signature", res2["suspect_reasons"])
+
+    def test_zero_delay_delta_plateau_is_stalled(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            (d / "stdout.log").write_text("UVM_INFO running...\n", encoding="utf-8")
+            # File mtime is fresh (just written), but sim_ns has not moved for 2000s (>= 1800s)
+            (d / "heartbeat.log").write_text(
+                "10000 10000ns\n10300 50000ns\n11200 50000ns\n12300 50000ns\n",
+                encoding="utf-8",
+            )
+            rc, res = self._run_watch("--dir", str(d), "--stall-s", "1800")
+            self.assertEqual(rc, 3)
+            self.assertEqual(res["verdict"], "STALLED")
+            self.assertEqual(res["heartbeat"]["sim_stall_s"], 2000.0)
+
+    def test_oom_license_and_generic_run_dir_discovery(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            d_oom = root / "oom_case"
+            d_oom.mkdir()
+            (d_oom / "sim.log").write_text("VCS running\nCannot allocate memory\n", encoding="utf-8")
+            (d_oom / "exit.status").write_text("137\n", encoding="utf-8")
+            rc_oom, res_oom = self._run_watch("--dir", str(d_oom))
+            self.assertEqual(rc_oom, 9)
+            self.assertEqual(res_oom["verdict"], "OOM_KILLED")
+
+            d_lic = root / "lic_case"
+            d_lic.mkdir()
+            (d_lic / "vcs.log").write_text("Error-[LIC] No license key for VCS\n", encoding="utf-8")
+            rc_lic, res_lic = self._run_watch("--dir", str(d_lic))
+            self.assertEqual(rc_lic, 10)
+            self.assertEqual(res_lic["verdict"], "LICENSE_ERROR")
+
+            # Generic run dir discovery (without __vcs__) still excludes VCOMP build dirs
+            reg = root / "reg"
+            wt = reg / "wt_demo"
+            (wt / "top__VCS_VCOMP_run9").mkdir(parents=True)
+            (wt / "top__VCS_VCOMP_run9" / "stdout.log").write_text("compiling\n", encoding="utf-8")
+            good = wt / "eth_smoke_run9"
+            good.mkdir(parents=True)
+            (good / "sim.log").write_text(
+                "UVM_ERROR :    0\nUVM_FATAL :    0\n$finish at simulation time 100ns\n",
+                encoding="utf-8",
+            )
+            (good / "sim.log.pass").write_text("ok\n", encoding="utf-8")
+            rc_ok, res_ok = self._run_watch(
+                "--suffix", "_run9", "--worktree", str(wt), "--regression-root", str(reg)
+            )
+            self.assertEqual(rc_ok, 0)
+            self.assertEqual(res_ok["verdict"], "PASSED")
+            self.assertNotIn("VCOMP", res_ok["run_dir"])
 
 
 class TestPluginManifests(unittest.TestCase):
