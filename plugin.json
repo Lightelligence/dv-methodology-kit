@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "dv-methodology-kit",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Closed-loop ASIC DV workflow plugin: 6 core lifecycle skills, 4 performance verification skills, 5 DV specialists, 4 EDA/Bazel/LSP/Jira infra skills, checklists, templates, and protocol cards.",
   "author": {
     "name": "Lightelligence"
