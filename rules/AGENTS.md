@@ -5,7 +5,7 @@ These rules apply whenever `dv-methodology-kit` is active. They complement proje
 ## 1. Evidence-First Discipline (Facts vs Hypotheses)
 - Always separate **Confirmed Facts** (backed by exact file:line, commit SHA, seed, simulator, run ID, timestamp, and signal value) from **Hypotheses** (unverified theories).
 - Never claim a lint, compile, simulation, or waveform check passed unless it was actually executed and its log/artifact was inspected in the current session.
-- Compile-only (`soc_comp` / `--no-run`) never counts as simulation validation.
+- Compile-only (`dv_comp` / `--no-run`) never counts as simulation validation.
 
 ## 2. Deterministic First Pass (No Raw Log / Wave Dumps)
 - Never `cat` or blindly dump large VCS/UVM simulation logs into context. Run `skills/dv-triage-debug/scripts/parse_vcs_log.py` first to extract the first causal error, timestamp, seed, and UVM hierarchy into compact JSON, then read targeted line slices only as needed.
