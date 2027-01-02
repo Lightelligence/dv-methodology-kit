@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Antigravity SessionStart hook for dv-methodology-kit (generic RHEL/LSF/VCS).
+"""Antigravity SessionStart hook for dv-kit (generic RHEL/LSF/VCS).
 
 Checks VCS_HOME, VERDI_HOME, LSF (bsub), SIMRESULTS, and optional project
 `.dv-kit/profile.json`, then injects a compact one-block environment snapshot.
@@ -72,7 +72,7 @@ def main() -> int:
         warnings.append("bsub not on PATH")
 
     lines = [
-        "[dv-methodology-kit env snapshot]",
+        "[dv-kit env snapshot]",
         f"EDA: VCS={vcs} | Verdi={verdi} | bsub={'ok' if bsub_ok else 'MISSING'} | {reg_env}={simresults}",
         f"Project: profile={'loaded' if profile else 'default'} | env_script={'present' if has_env_script else 'absent'} | queue={lsf_queue}",
     ]

@@ -1,11 +1,11 @@
 {
-  "name": "dv-methodology-kit",
+  "name": "dv-kit",
   "owner": {
     "name": "Lightelligence"
   },
   "plugins": [
     {
-      "name": "dv-methodology-kit",
+      "name": "dv-kit",
       "source": "./",
       "description": "Standalone project-agnostic ASIC DV workflow plugin: 6 core lifecycle skills, 4 performance verification skills, 5 DV specialists, 4 EDA/Bazel/LSP/Jira infra skills, checklists, templates, generic RHEL/LSF guardrails, and deterministic analyzers."
     }

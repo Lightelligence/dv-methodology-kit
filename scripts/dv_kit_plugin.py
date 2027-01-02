@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Multi-client helper for dv-methodology-kit (OpenCode v2 config/install & plugin doctor).
+"""Multi-client helper for dv-kit (OpenCode v2 config/install & plugin doctor).
 
 Pure Python 3 stdlib only.
 """
@@ -55,7 +55,7 @@ def _merge_unique_list(existing: Any, additions: list[str]) -> list[str]:
 
 
 def install_opencode(config_path: Path, root: Path = ROOT) -> dict[str, Any]:
-    """Safely merge dv-methodology-kit into an OpenCode v2 config file with .bak backup."""
+    """Safely merge dv-kit into an OpenCode v2 config file with .bak backup."""
     cfg_patch = opencode_config(root)
     config_path = config_path.expanduser().resolve()
     config_path.parent.mkdir(parents=True, exist_ok=True)

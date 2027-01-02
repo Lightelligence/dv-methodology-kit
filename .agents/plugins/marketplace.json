@@ -1,8 +1,8 @@
 {
-  "name": "dv-methodology-kit",
+  "name": "dv-kit",
   "plugins": [
     {
-      "name": "dv-methodology-kit",
+      "name": "dv-kit",
       "source": {
         "source": "local",
         "path": "./"

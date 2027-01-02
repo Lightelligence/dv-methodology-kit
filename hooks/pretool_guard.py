@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Antigravity PreToolUse guardrail hook for dv-methodology-kit (generic RHEL/LSF/VCS).
+"""Antigravity PreToolUse guardrail hook for dv-kit (generic RHEL/LSF/VCS).
 
 Enforces hard redlines:
 1. DENY bare license-consuming EDA commands on login hosts (vcs/vlogan/vhdlan/
@@ -144,7 +144,7 @@ def _check_command(cmdline: str, *, lsf_queue: str = "syn") -> tuple[str, str | 
     if re.search(r"\bsimmer\b", cmdline) and re.search(r"--dir[-_]suffix\b", cmdline):
         return (
             "deny",
-            "[dv-methodology-kit] Blocked: `--dir-suffix` forks the shared `<bench>__VCS_VCOMP` database. "
+            "[dv-kit] Blocked: `--dir-suffix` forks the shared `<bench>__VCS_VCOMP` database. "
             "Reuse shared VCOMP per project policy.",
         )
 
@@ -167,14 +167,14 @@ def _check_command(cmdline: str, *, lsf_queue: str = "syn") -> tuple[str, str | 
                     q_val = q_match.group(1) if q_match else "<default>"
                     return (
                         "deny",
-                        f"[dv-methodology-kit] Blocked: EDA jobs must use LSF queue `-q {lsf_queue}` (got `{q_val}`); "
+                        f"[dv-kit] Blocked: EDA jobs must use LSF queue `-q {lsf_queue}` (got `{q_val}`); "
                         "other queues fail with `No license key`.",
                     )
             if re.search(r"\bsimmer\b", seg) and re.search(r"-t\s+['\"]?\S*\*:\*|\*\s*['\"]?", seg):
                 if "--no-run" not in seg:
                     return (
                         "force_ask",
-                        "[dv-methodology-kit] Multi-test/wildcard `simmer` regression detected. "
+                        "[dv-kit] Multi-test/wildcard `simmer` regression detected. "
                         "Confirm explicit engineer authorization before launching.",
                     )
             continue
@@ -184,7 +184,7 @@ def _check_command(cmdline: str, *, lsf_queue: str = "syn") -> tuple[str, str | 
                 continue
             return (
                 "deny",
-                f"[dv-methodology-kit] Blocked bare `{exe}` on login host. "
+                f"[dv-kit] Blocked bare `{exe}` on login host. "
                 f"Submit via `bsub -q {lsf_queue}` or configured project build/sim MCP; "
                 "use the companion `xverif` plugin for FSDB/VDB database queries.",
             )
@@ -193,7 +193,7 @@ def _check_command(cmdline: str, *, lsf_queue: str = "syn") -> tuple[str, str | 
             if any(k in seg for k in ("--config=vcs", "lint_test", "tb_test", "//hw/dv/", "//hw/rtl/")):
                 return (
                     "deny",
-                    f"[dv-methodology-kit] Blocked bare EDA `bazel test/coverage` on login host. "
+                    f"[dv-kit] Blocked bare EDA `bazel test/coverage` on login host. "
                     f"Submit via `bsub -q {lsf_queue}` or `soc-build-bazel` MCP.",
                 )
 
@@ -201,7 +201,7 @@ def _check_command(cmdline: str, *, lsf_queue: str = "syn") -> tuple[str, str | 
             if re.search(r"\b(regress|regress-cov|regress-lsf|sanity|gatesim-sim|gatesim-corners|sim)\b", seg):
                 return (
                     "force_ask",
-                    "[dv-methodology-kit] Makefile simulation/regression target requires explicit engineer confirmation.",
+                    "[dv-kit] Makefile simulation/regression target requires explicit engineer confirmation.",
                 )
 
     return "allow", None
@@ -229,7 +229,7 @@ def _check_edits(tool_name: str, args: dict[str, Any]) -> tuple[str, str | None]
             if pat.search(norm):
                 return (
                     "deny",
-                    f"[dv-methodology-kit] Blocked edit to protected path `{path}` (generated / .git).",
+                    f"[dv-kit] Blocked edit to protected path `{path}` (generated / .git).",
                 )
         is_perf_exempt = any(pat.search(norm) for pat in PERF_EXEMPT_PREFIXES)
         if not is_perf_exempt:
@@ -237,21 +237,21 @@ def _check_edits(tool_name: str, args: dict[str, Any]) -> tuple[str, str | None]
                 if pat.search(norm):
                     return (
                         "deny",
-                        f"[dv-methodology-kit] Blocked edit to collected performance evidence `{path}`. "
+                        f"[dv-kit] Blocked edit to collected performance evidence `{path}`. "
                         "Performance run records and index.json must be produced only by a trusted regression collector.",
                     )
             for pat in PERF_BASELINE_ASK_PATTERNS:
                 if pat.search(norm):
                     return (
                         "force_ask",
-                        f"[dv-methodology-kit] Editing frozen performance governance file `{path}` requires "
+                        f"[dv-kit] Editing frozen performance governance file `{path}` requires "
                         "explicit DV Lead / Architecture / Methodology Owner approval.",
                     )
         for pat in WAIVER_EDIT_PATTERNS:
             if pat.search(norm):
                 return (
                     "force_ask",
-                    f"[dv-methodology-kit] Editing waiver/exclusion file `{path}` requires explicit engineer confirmation and root-cause evidence.",
+                    f"[dv-kit] Editing waiver/exclusion file `{path}` requires explicit engineer confirmation and root-cause evidence.",
                 )
     return "allow", None
 

@@ -1,6 +1,6 @@
-# `dv-methodology-kit` — Standalone ASIC DV Flow Plugin
+# `dv-kit` — Standalone ASIC DV Flow Plugin
 
-Version **0.8.0** is a **clean, standalone, project-agnostic** multi-client ASIC DV workflow plugin compatible with **Codex**, **Claude Code**, **Antigravity CLI (`agy`)**, and **OpenCode v2**.
+Version **0.9.0** is a **clean, standalone, project-agnostic** multi-client ASIC DV workflow plugin compatible with **Codex**, **Claude Code**, **Antigravity CLI (`agy`)**, and **OpenCode v2**.
 
 - **Independent & Self-Contained**: Contains zero project-specific RTL/adapter coupling and does **not** bundle or register `xverif`.
 - **Unified Distribution**: Distributed alongside the standalone [xverif-plugin](https://github.com/Lightelligence/xverif-plugin) through the unified [Lightelligence Plugin Marketplace (`Lightelligence/dv-plugins`)](https://github.com/Lightelligence/dv-plugins).
@@ -11,7 +11,7 @@ Version **0.8.0** is a **clean, standalone, project-agnostic** multi-client ASIC
 ## Layout
 
 ```text
-dv-methodology-kit/
+dv-kit/
 ├── plugin.json                         # Portable Agent Plugins 1.0.0 manifest (Codex / cross-client)
 ├── .antigravity-plugin/plugin.json     # Native Antigravity v1 manifest
 ├── .claude-plugin/plugin.json          # Native Claude Code plugin manifest
@@ -54,26 +54,26 @@ dv-methodology-kit/
 
 ## Multi-Client Installation
 
-To install **both `dv-methodology-kit` and `xverif`** together, use the unified [Lightelligence/dv-plugins](https://github.com/Lightelligence/dv-plugins) marketplace. Below are direct install commands for `dv-methodology-kit`:
+To install **both `dv-kit` and `xverif`** together, use the unified [Lightelligence/dv-plugins](https://github.com/Lightelligence/dv-plugins) marketplace. Below are direct install commands for `dv-kit`:
 
 ### 1. Codex
 
 ```bash
 codex plugin marketplace add Lightelligence/dv-plugins
-codex plugin add dv-methodology-kit@lightelligence
+codex plugin add dv-kit@lightelligence
 ```
 
 ### 2. Claude Code
 
 ```text
 /plugin marketplace add Lightelligence/dv-plugins
-/plugin install dv-methodology-kit@lightelligence
+/plugin install dv-kit@lightelligence
 ```
 
 ### 3. Antigravity CLI (`agy`)
 
 ```bash
-agy plugin install https://github.com/Lightelligence/dv-methodology-kit
+agy plugin install https://github.com/Lightelligence/dv-kit
 ```
 
 ### 4. OpenCode v2

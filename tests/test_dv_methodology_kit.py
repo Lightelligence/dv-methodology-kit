@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for dv-methodology-kit core parser and RHEL/LSF hooks."""
+"""Unit tests for dv-kit core parser and RHEL/LSF hooks."""
 
 from __future__ import annotations
 
@@ -345,7 +345,7 @@ class TestSessionStartHook(unittest.TestCase):
         data = json.loads(proc.stdout)
         self.assertIn("injectSteps", data)
         self.assertNotIn("xverif", proc.stdout.lower())
-        self.assertTrue(data["injectSteps"][0]["systemMessage"]["systemMessage"].startswith("[dv-methodology-kit env snapshot]"))
+        self.assertTrue(data["injectSteps"][0]["systemMessage"]["systemMessage"].startswith("[dv-kit env snapshot]"))
 
 
 class TestClusterRegression(unittest.TestCase):
@@ -1921,14 +1921,14 @@ class TestPluginManifests(unittest.TestCase):
         self.assertTrue(set(portable).issubset(allowed_portable_keys))
 
         for meta in (portable, antigravity, claude):
-            self.assertEqual(meta["name"], "dv-methodology-kit")
+            self.assertEqual(meta["name"], "dv-kit")
             self.assertEqual(meta["version"], portable["version"])
 
         for market_rel in (".agents/plugins/marketplace.json", ".claude-plugin/marketplace.json"):
             market = json.loads((REPO_ROOT / market_rel).read_text(encoding="utf-8"))
-            self.assertEqual(market["name"], "dv-methodology-kit")
+            self.assertEqual(market["name"], "dv-kit")
             (entry,) = market["plugins"]
-            self.assertEqual(entry["name"], "dv-methodology-kit")
+            self.assertEqual(entry["name"], "dv-kit")
             src = entry["source"]
             self.assertEqual(src["path"] if isinstance(src, dict) else src, "./")
 

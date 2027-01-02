@@ -1,15 +1,15 @@
 {
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
-  "name": "dv-methodology-kit",
-  "displayName": "ASIC DV Flow (dv-methodology-kit)",
-  "version": "0.8.0",
+  "name": "dv-kit",
+  "displayName": "ASIC DV Flow (dv-kit)",
+  "version": "0.9.0",
   "description": "Standalone project-agnostic ASIC DV plugin (6 core lifecycle workflows + 4 performance workflows + 5 specialist DV skills + 4 EDA/Bazel/LSP/Jira infra skills + checklists/templates + generic RHEL/LSF hooks).",
   "logo": "assets/logo.svg",
   "author": {
     "name": "Lightelligence"
   },
-  "homepage": "https://github.com/Lightelligence/dv-methodology-kit",
-  "repository": "https://github.com/Lightelligence/dv-methodology-kit",
+  "homepage": "https://github.com/Lightelligence/dv-kit",
+  "repository": "https://github.com/Lightelligence/dv-kit",
   "suggestedPrompts": [
     "Triage this failing VCS/UVM simulation log and extract the first causal error",
     "Cluster this regression directory and pick the lightest representative failure",
